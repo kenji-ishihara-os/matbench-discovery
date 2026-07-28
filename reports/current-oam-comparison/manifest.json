@@ -1,193 +1,130 @@
 {
-  "schema_version": 1,
-  "generated_at": "2026-07-28T08:22:26Z",
-  "objective_status": "bounded_execution_complete_full_blocked",
-  "baseline": {
-    "upstream_commit": "21d9b1616442c3f97b30b6b1225d2c3742199112",
-    "upstream_commit_date": "2026-07-26T15:34:53+02:00",
-    "upstream_subject": "Accelerate TACE calculator with OEQ + AOTI and rerun its speed benchmarks (#382)"
-  },
-  "implementation": {
+  "schema_version": 2,
+  "generated_at": "2026-07-28T10:30:00Z",
+  "objective_status": "review_remediated_bounded_complete_full_blocked",
+  "identities": {
+    "fixed_upstream_baseline": "21d9b1616442c3f97b30b6b1225d2c3742199112",
+    "review_remediation_implementation": "fdfebbbd5366059ae96cc7f724d88c3066a9f84a",
+    "bounded_execution_source": "dc72b339dc4e34d90b4db373b8d1c2eacdad198b",
+    "bounded_execution_source_state_hash": "024b5a41f8b36ed549dc41a6a0f6e8c44807fc77bf25caed49a3db4d4d4ec754",
+    "report_content_commit": "5d6c945a3fa7f21d7b9b26699da1e790e4870c42",
     "branch": "codex/current-mace-oam-benchmark-20260728",
-    "port_commit": "b92906819c4d19a075a434dafe8e7e919152cc78",
-    "main_implementation_commit": "4765882a67341a66ea162543ae1f467b5cc414dd",
-    "implementation_commit": "0181b68c19cbc525b73325d4e7db2775531f6f8c",
-    "source_state_hash": "9b620d1593ffa7633be0cddc8c6b2f92456bc9f86ec3f80a65f3e33966780c64",
-    "preserved_original_commit": "4b39deb18640679973ff404e97531d9a70d093e2",
-    "preserved_patch": {
-      "path": "/home/k-ishihara/matbench/patches/local-mace-benchmark-before-current-port-20260728.patch",
-      "sha256": "563c059bc74106c9c19084d9c67f68d328d53a41f344bae09782a6d06aee5e4c"
-    }
+    "remote_pushed": false
   },
-  "tests": {
+  "verification": {
     "targeted": {
-      "passed": 157,
-      "failed": 0,
-      "duration_seconds": 33.25
+      "passed": 41,
+      "skipped": 1,
+      "failed": 0
     },
     "full": {
-      "passed": 1271,
-      "skipped": 1,
+      "passed": 1276,
+      "skipped": 2,
       "failed": 0,
-      "duration_seconds": 139.83
+      "duration_seconds": 112.72
     },
-    "ruff_format": "pass",
-    "ruff_check": "pass",
-    "git_diff_check": "pass"
-  },
-  "runtime_profiles": {
-    "mace": {
-      "path": "runtime/runtime-profile.json",
-      "runtime_profile_hash": "576b89b270567a595f8b57be02957cd59637599a8875ec313022dc0262a1ef93",
-      "resolved_environment_hash": "b1f47997690d0e10b4323f894d6e0370b94fb17672283434600a03e76d134672",
-      "python": "3.12.3",
-      "torch": "2.9.1+cu126"
-    },
-    "equiformer_v3": {
-      "path": "runtime/equiformer-v3/runtime-profile.json",
-      "runtime_profile_hash": "b1755da259bfb807013602822c5b1dd563e09dcbfb68fb94843a53ffa6d0947e",
-      "resolved_environment_hash": "d984ce21f34cfda27ddca98c835f17f7c3beb1ae1788bebde5e0347de24f78e8",
-      "python": "3.11.15",
-      "torch": "2.7.1+cu126"
-    },
-    "fairchem_api_probe": {
-      "path": "runtime/fairchem-2.21-api-probe/runtime-profile.json",
-      "runtime_profile_hash": "0baff5af9c69e5fe906b2d884ef4f6dd342a9da26d08458d859a797a9788b200",
-      "resolved_environment_hash": "1870cfa81127e248f95e8b93d591c6848b64909fb695d9079f839a071e3129e4",
-      "python": "3.12.3",
-      "torch": "2.8.0+cu126"
-    }
-  },
-  "checkpoints": {
-    "mace-mp-0": {
-      "path": "/home/k-ishihara/matbench/reference-mace-mp-0/checkpoint.model",
-      "size_bytes": 44422970,
-      "sha256": "01bfe22100139f424713cf921144e5509cbe353d67aa9fa1be9c6e1e0ed35845",
-      "cpu_contract": "pass",
-      "cuda_contract": "pass"
-    },
-    "mace-mpa-0": {
-      "path": "/home/k-ishihara/matbench/reference-mace-mpa-0/checkpoint.model",
-      "size_bytes": 79462305,
-      "sha256": "75428afe3a1d7d8062e19bcaabd5c433623cabf308242ec9fb493e38604fb638",
-      "cpu_contract": "pass",
-      "cuda_contract": "pass"
-    },
-    "equiformer-v3-oam": {
-      "path": "/home/k-ishihara/matbench/oam-checkpoints/equiformer-v3-oam/omat24-mptrj-salex_gradient.pt",
-      "size_bytes": 486243861,
-      "sha256": "429ccded98163122e7ba588d78e2441653f37f3e091e106c432807fe373c8f98",
-      "cpu_contract": "pass",
-      "cuda_contract": "pass"
-    },
-    "custom-mace": {
-      "status": "blocked_missing_checkpoint_and_training_provenance"
-    }
+    "ruff": "pass",
+    "public_saved_metric_parity": "pass"
   },
   "executions": {
-    "mace-mp-0": {
-      "dry_run": {
-        "status": "completed",
-        "run_dir": "/home/k-ishihara/matbench/mbd-runs/current-mace-mp-0-dry-run-20260728-v2",
-        "successful_commands": 6
-      },
-      "subset": {
-        "status": "completed",
-        "run_dir": "/home/k-ishihara/matbench/mbd-runs/current-mace-mp-0-subset-20260728-v2",
-        "successful_commands": 6,
-        "source_state_hash": "539dd3e5bdc7136a1f2dbe8f4f6204ea591cd3572d6414fb1e4b1b903058ea6f"
-      },
-      "full": {
-        "status": "planned_not_submitted",
-        "run_dir": "/home/k-ishihara/matbench/mbd-runs/current-mace-mp-0-full-plan-20260728-v3",
-        "scripts": 8,
-        "job_ids": []
-      }
+    "mace-mp-0-dry": {
+      "run_id": "current-mace-mp-0-dry-run-review-final-20260728-v1",
+      "status": "completed",
+      "source_dirty": false
     },
-    "mace-mpa-0": {
-      "dry_run": {
-        "status": "completed",
-        "run_dir": "/home/k-ishihara/matbench/mbd-runs/current-mace-mpa-0-dry-run-20260728-v1",
-        "successful_commands": 6
-      },
-      "subset": {
-        "status": "completed",
-        "run_dir": "/home/k-ishihara/matbench/mbd-runs/current-mace-mpa-0-subset-20260728-v2",
-        "successful_commands": 6,
-        "source_state_hash": "539dd3e5bdc7136a1f2dbe8f4f6204ea591cd3572d6414fb1e4b1b903058ea6f"
-      },
-      "full": {
-        "status": "planned_not_submitted",
-        "run_dir": "/home/k-ishihara/matbench/mbd-runs/current-mace-mpa-0-full-plan-20260728-v3",
-        "scripts": 8,
-        "job_ids": []
-      }
+    "mace-mpa-0-dry": {
+      "run_id": "current-mace-mpa-0-dry-run-review-final-20260728-v1",
+      "status": "completed",
+      "source_dirty": false
     },
-    "equiformer-v3-oam": {
-      "discovery_dry_run": {
-        "status": "completed",
-        "run_dir": "/home/k-ishihara/matbench/mbd-runs/current-equiformer-v3-oam-discovery-dry-run-20260728-v2",
-        "records": 4,
-        "failed_records": 0
-      }
+    "mace-mp-0-subset": {
+      "run_id": "current-mace-mp-0-subset-review-final-20260728-v1",
+      "status": "completed",
+      "source_dirty": false
     },
-    "esen-30m-oam": {
-      "status": "current_runtime_blocked",
-      "blockers": [
-        "checkpoint URL returned HTTP 401 without a token",
-        "fairchem-core 2.21.0 removed fairchem.core.OCPCalculator"
-      ]
+    "mace-mpa-0-subset": {
+      "run_id": "current-mace-mpa-0-subset-review-final-20260728-v1",
+      "status": "completed",
+      "source_dirty": false
     },
-    "eqv2-m-omat-salex-mp": {
-      "status": "current_runtime_blocked",
-      "blockers": [
-        "checkpoint URL returned HTTP 401 without a token",
-        "fairchem-core 2.21.0 removed fairchem.core.OCPCalculator"
-      ]
+    "equiformer-v3-oam-dry": {
+      "run_id": "current-equiformer-v3-oam-discovery-dry-run-review-final-20260728-v1",
+      "status": "completed",
+      "source_dirty": false
     }
   },
-  "controlled_protocol_hash": "36c1a66970c2deb8a76b0a2147da83940b996266732c7f4d3f9e25d7c336033f",
+  "bounded_discovery_policy": {
+    "metrics": [
+      "subset_4.MAE",
+      "subset_4.RMSE",
+      "subset_4.R2"
+    ],
+    "canonical_classification_metrics_emitted": false,
+    "valid_for_ranking": false,
+    "metric_validity": "diagnostic_only"
+  },
   "artifact_evaluation": {
-    "result_source": "official_artifact_current_evaluator",
     "models": 7,
     "metric_rows": 592,
     "metric_parity": "pass",
-    "artifact_completeness": "fail",
-    "strict_overall": "fail",
-    "sole_completeness_failure": {
-      "model": "mace-mp-0",
-      "task": "discovery",
-      "canonical_ids": 256963,
-      "actual_ids": 256925,
-      "missing_ids": 38,
-      "unexpected_ids": 0
+    "strict_completeness": "fail",
+    "mace_mp_discovery": {
+      "n_expected": 256963,
+      "n_present": 256925,
+      "n_finite": 256925,
+      "canonical_absent": 38,
+      "evaluator_imputed_false_negative": 2,
+      "evaluator_imputed_true_negative": 36,
+      "complete_case_f1": 0.6677919407096987,
+      "official_f1": 0.6677789849449015,
+      "absence_reason_verifiable": false
+    },
+    "geo_opt_policy": {
+      "declared_artifact_integrity": "pass",
+      "raw_prediction_id_coverage": "not_verifiable",
+      "analysis_eligible_coverage": "not_verifiable",
+      "mace_mp_n_structures": 249254
     }
   },
-  "energy_reference_audit": {
-    "reference_models_status": "pass",
-    "custom_mace_status": "blocked_missing_checkpoint_and_training_provenance"
+  "controlled_mace_derivation": {
+    "protocol_hash": "36c1a66970c2deb8a76b0a2147da83940b996266732c7f4d3f9e25d7c336033f",
+    "source_csv_sha256": "6864d9bbbd8db53f6793dbe0f9656972946b3bf5ca80e36c8ab254f80eefd18b",
+    "derived_csv_sha256": "60a870ad71d70d63c370c2935dca798b9d556fdd1938d4a62200a3de3c31c966",
+    "comparison_scope": "controlled_mace"
   },
-  "resource_gate": {
-    "disk_free": "about 1.5 TiB",
-    "scheduler_commands_available": false,
-    "scheduler_limits_known": false,
-    "full_gate": "blocked",
-    "submitted_job_ids": []
+  "blockers": {
+    "custom_mace": "missing checkpoint and required training/energy provenance",
+    "esen_eqv2": "official checkpoint access and exact loader compatibility not verified",
+    "full_mace": "scheduler policy and representative pilots unknown"
+  },
+  "full_plans": {
+    "mace-mp-0": "current-mace-mp-0-full-plan-review-final-20260728-v1",
+    "mace-mpa-0": "current-mace-mpa-0-full-plan-review-final-20260728-v1",
+    "submitted_job_ids": [],
+    "submission_authorized": false,
+    "gate_schema_version": 2
   },
   "report_artifacts": {
-    "artifact_metrics_current_eval.csv": "70d3d2438ab9411734386e1cb9be54cb28ed0769a5d9c2a0ea0af5ce784ae016",
-    "artifact_validation.json": "65c273d3b8ad464b4291c386203e06b94271b2a2f721b8e31a2b968a2bfd7aea",
-    "current_runtime_rerun_metrics.csv": "3555d1db0376652085a2c8ef64c9ca98d3a2d7d51e589bab6301948c50ea8165",
-    "controlled_mace_metrics.csv": "3555d1db0376652085a2c8ef64c9ca98d3a2d7d51e589bab6301948c50ea8165",
-    "resource-estimates.csv": "23dbf5d97329caef6204c5b1632e15adca6fa1ca80dc7c6b8b7007b2615b53a6",
-    "energy-reference-audit.json": "68bc153a5028d14fec50816c5f9fd2e6f15adcc65cec3dce0f901b916ad2dbf7"
+    "artifact_metrics_current_eval.csv": "ec20f332902eb540d0ffde82d867732f47bbb1f4c425eb105fecf568ed729087",
+    "artifact_validation.json": "902a98cfa87c256259a716c2e84355f741e1a5ef72b7eddf39cfa43880dd8b73",
+    "current_runtime_rerun_metrics.csv": "6864d9bbbd8db53f6793dbe0f9656972946b3bf5ca80e36c8ab254f80eefd18b",
+    "controlled_mace_metrics.csv": "60a870ad71d70d63c370c2935dca798b9d556fdd1938d4a62200a3de3c31c966",
+    "run_comparison.json": "b7bee2d6d626144af95d41bd968577a48f263267d7ed32cabf825b31e8351948",
+    "run-provenance.json": "09aafec2c9e6e6f8dec0d1ce3557ee5ef5d8193fabc4239024e7fb048875008e",
+    "energy-reference-audit.json": "0d39f069961525ae3a42d1296c72538040a22423bd382fa81f1d7f3f49060933",
+    "custom-mace-energy-gates.json": "83481b6d451152cc0fa02a8995b7f1d1718b2f83317abf6f784f377e003a49b4",
+    "fairchem-api-audit.json": "23cb6f0af38b0d20f9c78ce8c47427445fcab8f93153df8b3e02f3fd593bc797",
+    "resource-estimates.csv": "1d82b7105d83874e63e562e44e9f18a6cbecf9365b6c877a17b8c174e3872f2d",
+    "mace-mp-missing-38-ids.csv": "c7ebdd8c455074b9356bad3bb48eda8546bc301e6f57141bfe9531c1950cb268",
+    "final-execution-report.md": "159c3a8279a14b4c8301f5cda3345c32d7eb6350a6aef823fb4648412ccac668",
+    "review-remediation-20260728.md": "03deca94cff8742290f47bc493b73484cb4e1c31e4e69bf45c24d8f1297e626d"
   },
   "external_actions": {
     "full_jobs_submitted": false,
     "git_push": false,
     "pull_request": false,
     "release": false,
-    "figshare_upload": false,
+    "upload": false,
     "leaderboard_submission": false,
     "official_model_yaml_write": false
   }

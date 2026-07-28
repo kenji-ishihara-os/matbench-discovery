@@ -23,7 +23,7 @@ execution は完了しましたが、full benchmark は実行しておらず、f
 | identity | value |
 |---|---|
 | fixed upstream baseline | `21d9b1616442c3f97b30b6b1225d2c3742199112` |
-| review-remediation implementation | `fdfebbbd4b727de5da1d4e275829d2b03c73daab` |
+| review-remediation implementation | `fdfebbbd5366059ae96cc7f724d88c3066a9f84a` |
 | bounded execution source | `dc72b339dc4e34d90b4db373b8d1c2eacdad198b` |
 | bounded execution source-state hash | `024b5a41f8b36ed549dc41a6a0f6e8c44807fc77bf25caed49a3db4d4d4ec754` |
 | branch | `codex/current-mace-oam-benchmark-20260728` |
@@ -182,4 +182,3 @@ arrayからstrict merge/aggregateへのedgeは `afterok` です。source/runtime
 - official model YAML writes: 0
 - full jobs submitted: 0
 - git push / PR / release / upload / leaderboard write: 0
-
