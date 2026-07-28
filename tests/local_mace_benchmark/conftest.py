@@ -34,7 +34,7 @@ n_shards = 3
 dry_run_size = 2
 
 [tasks.md]
-subset_systems = ["bulkAu"]
+subset_systems = ["bulkAu_1500K_Kapil"]
 subset_n_steps = 100
 
 [tasks.diatomics]

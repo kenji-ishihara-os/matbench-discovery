@@ -8,7 +8,6 @@ import stat
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from matbench_discovery.calculators import CALCULATORS
 from scripts.local_mace_benchmark.provenance import sha256_file
 
 if TYPE_CHECKING:
@@ -22,16 +21,12 @@ def _runner_command(
     config: BenchmarkConfig,
     script: str,
     args: list[str],
-    *,
-    uv_executable: str,
 ) -> list[str]:
-    command = CALCULATORS[config.profile_model_key].uv_run_cmd(script, *args)
-    command[0] = uv_executable
-    return command
+    return [str(config.runtime_python), script, *args]
 
 
 def _common_args(config: BenchmarkConfig, out_dir: Path) -> list[str]:
-    return [
+    args = [
         "--model",
         config.profile_model_key,
         "--checkpoint",
@@ -43,6 +38,9 @@ def _common_args(config: BenchmarkConfig, out_dir: Path) -> list[str]:
         "--out-dir",
         str(out_dir),
     ]
+    if config.head is not None:
+        args.extend(("--head", config.head))
+    return args
 
 
 def _header(
@@ -102,7 +100,6 @@ def render_slurm_scripts(
     run_dir: str | Path,
     repo_root: str | Path,
     commit: str,
-    uv_executable: str = "uv",
 ) -> dict[str, str]:
     """Render task arrays and strict merge/aggregate scripts with fixed provenance."""
     resolved_run = Path(run_dir).resolve()
@@ -115,6 +112,12 @@ def render_slurm_scripts(
         settings = config.task_options("discovery")
         n_shards = int(settings.get("n_shards", 1))
         args = _common_args(config, resolved_run / "discovery")
+        args.extend(
+            (
+                "--geo-opt-file",
+                str(resolved_run / "geo-opt" / "full-geo-opt.jsonl.gz"),
+            )
+        )
         for key in ("max_force", "max_steps", "ase_optimizer", "cell_filter"):
             if (value := settings.get(key)) is not None:
                 args.extend((f"--{key.replace('_', '-')}", str(value)))
@@ -122,13 +125,11 @@ def render_slurm_scripts(
             config,
             "models/run_discovery.py",
             [*args, "--n-shards", str(n_shards)],
-            uv_executable=uv_executable,
         )
         merge_cmd = _runner_command(
             config,
             "models/run_discovery.py",
             [*args, "--merge-shards", "--n-shards", str(n_shards)],
-            uv_executable=uv_executable,
         )
         scripts["discovery-array.sh"] = _script(
             header=_header(
@@ -164,13 +165,11 @@ def render_slurm_scripts(
             config,
             "models/run_kappa.py",
             [*args, "--n-shards", str(n_shards)],
-            uv_executable=uv_executable,
         )
         merge_cmd = _runner_command(
             config,
             "models/run_kappa.py",
             [*args, "--merge-shards", "--n-shards", str(n_shards)],
-            uv_executable=uv_executable,
         )
         scripts["kappa-array.sh"] = _script(
             header=_header(
@@ -202,20 +201,14 @@ def render_slurm_scripts(
         for key in ("time_step_fs", "record_interval", "seed"):
             if (value := settings.get(key)) is not None:
                 args.extend((f"--{key.replace('_', '-')}", str(value)))
-        md_cmd = _runner_command(
-            config, "models/run_md.py", args, uv_executable=uv_executable
-        )
+        md_cmd = _runner_command(config, "models/run_md.py", args)
         list_systems_code = (
             "from matbench_discovery.md import default_md_reference_path, "
             "list_reference_systems; "
             "print(*list_reference_systems(default_md_reference_path()), sep='\\n')"
         )
         system_cmd = [
-            uv_executable,
-            "run",
-            "--with-editable",
-            ".",
-            "python",
+            str(config.runtime_python),
             "-c",
             list_systems_code,
         ]
@@ -240,11 +233,7 @@ def render_slurm_scripts(
             ],
         )
         aggregate_cmd = [
-            uv_executable,
-            "run",
-            "--with-editable",
-            ".",
-            "python",
+            str(config.runtime_python),
             "-m",
             "scripts.local_mace_benchmark.evaluate",
             "--run-dir",
@@ -274,14 +263,11 @@ def render_slurm_scripts(
             "--max-z",
             str(DIATOMIC_MAX_Z),
         ]
-        diatomic_cmd = _runner_command(
-            config, "models/run_diatomics.py", args, uv_executable=uv_executable
-        )
+        diatomic_cmd = _runner_command(config, "models/run_diatomics.py", args)
         merge_cmd = _runner_command(
             config,
             "models/run_diatomics.py",
             [*args, "--merge-shards"],
-            uv_executable=uv_executable,
         )
         scripts["diatomics-array.sh"] = _script(
             header=_header(
@@ -320,7 +306,6 @@ def write_slurm_scripts(
     run_dir: str | Path,
     repo_root: str | Path,
     commit: str,
-    uv_executable: str = "uv",
 ) -> tuple[Path, ...]:
     """Write executable Slurm scripts and return their paths without submitting."""
     resolved_run = Path(run_dir).resolve()
@@ -333,7 +318,6 @@ def write_slurm_scripts(
         run_dir=resolved_run,
         repo_root=repo_root,
         commit=commit,
-        uv_executable=uv_executable,
     )
     paths = []
     for name, contents in scripts.items():

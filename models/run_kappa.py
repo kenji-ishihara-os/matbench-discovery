@@ -106,6 +106,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--checkpoint",
         help="Override the model checkpoint/artifact for supported calculators",
     )
+    parser.add_argument("--head", help="Named head for a multi-head MACE checkpoint")
     parser.add_argument("--dtype", choices=("float64", "float32"), default="float64")
     parser.add_argument("--device", choices=("cpu", "cuda"))
     parser.add_argument(
@@ -174,6 +175,7 @@ def print_cmd_args(args: argparse.Namespace, model_key: str) -> list[str]:
             "shard-dir": args.shard_dir,
             "dataset": args.dataset,
             "checkpoint": args.checkpoint,
+            "head": args.head,
             "dry-run-size": args.dry_run_size if args.dry_run_size != 1 else None,
             "n-shards": args.n_shards,
             "shard-index": args.shard_index,
@@ -362,6 +364,7 @@ def main(raw_args: Sequence[str] | None = None) -> int:
         device=resolved_device,
         dtype=args.dtype,
         checkpoint=args.checkpoint,
+        head=args.head,
     )
     checkpoint = resolved_artifact_identifier(model, args.checkpoint)
     records = run_kappa_shard(

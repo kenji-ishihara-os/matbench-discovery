@@ -68,10 +68,6 @@ ARCHIVED_DISCOVERY_MODELS: dict[str, str] = {
         ("equflash_29m_oam", "equflashv2_45m_oam"),
         "batched runtime requires an unsupported --no-deps install",
     ),
-    **dict.fromkeys(
-        ("equiformer_v3_mp", "equiformer_v3_oam"),
-        "no stable checkpoint artifact or isolated runtime",
-    ),
     "gnome": "model weights were not released",
 }
 

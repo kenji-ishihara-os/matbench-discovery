@@ -328,6 +328,32 @@ def test_list_models_matches_calculator_registry(
     )
 
 
+def test_discovery_cli_requires_declared_explicit_checkpoint(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Checkpoint-only calculators require an explicit checkpoint."""
+    with pytest.raises(SystemExit, match="2"):
+        discovery_runner.main(
+            ["--model", "equiformer_v3_oam", "--print-cmd", "--dry-run"]
+        )
+    assert "requires --checkpoint" in capsys.readouterr().err
+
+    assert (
+        discovery_runner.main(
+            [
+                "--model",
+                "equiformer_v3_oam",
+                "--checkpoint",
+                "model.pt",
+                "--print-cmd",
+                "--dry-run",
+            ]
+        )
+        == 0
+    )
+    assert "--checkpoint model.pt" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(
     ("model_key", "extra_args"),
     [

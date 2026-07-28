@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
+import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,8 +31,10 @@ _ROOT_KEYS: Final = frozenset(
         "logical_model_key",
         "profile_model_key",
         "checkpoint",
+        "head",
         "dtype",
         "device",
+        "runtime_python",
         "dependencies",
         "output_root",
         "provenance",
@@ -85,8 +89,10 @@ class BenchmarkConfig:
     profile_model_key: str
     checkpoint_relative: Path
     checkpoint_path: Path
+    head: str | None
     dtype: str
     device: str
+    runtime_python: Path
     dependencies: tuple[str, ...]
     provenance: dict[str, str | int | float | bool | list[str]]
     tasks: dict[str, dict[str, object]]
@@ -117,8 +123,10 @@ class BenchmarkConfig:
             "profile_model_key": self.profile_model_key,
             "checkpoint": self.checkpoint_relative.as_posix(),
             "checkpoint_resolved": str(self.checkpoint_path),
+            "head": self.head,
             "dtype": self.dtype,
             "device": self.device,
+            "runtime_python": str(self.runtime_python),
             "dependencies": list(self.dependencies),
             "provenance": self.provenance,
             "tasks": self.tasks,
@@ -311,7 +319,11 @@ def _validate_provenance(
 
 
 def load_benchmark_config(
-    model_dir: str | Path, *, default_output_root: str | Path | None = None
+    model_dir: str | Path,
+    *,
+    default_output_root: str | Path | None = None,
+    checkpoint_override: str | Path | None = None,
+    runtime_python_override: str | Path | None = None,
 ) -> BenchmarkConfig:
     """Load ``benchmark.toml`` and fail closed on unsafe or ambiguous values."""
     resolved_model_dir = Path(model_dir).expanduser().resolve()
@@ -352,15 +364,45 @@ def load_benchmark_config(
             f"got {profile_ref!r}"
         )
 
-    checkpoint_relative, checkpoint_path = _resolve_checkpoint(
-        resolved_model_dir, raw.get("checkpoint")
-    )
+    configured_checkpoint: object = raw.get("checkpoint")
+    if checkpoint_override is not None:
+        override_path = Path(checkpoint_override).expanduser().resolve()
+        if not override_path.is_file() or override_path.stat().st_size == 0:
+            raise ConfigError(
+                f"Checkpoint override is missing, empty, or not a file: {override_path}"
+            )
+        checkpoint_relative = override_path
+        checkpoint_path = override_path
+    else:
+        checkpoint_relative, checkpoint_path = _resolve_checkpoint(
+            resolved_model_dir, configured_checkpoint
+        )
+    head = raw.get("head")
+    if head is not None and (not isinstance(head, str) or not head.strip()):
+        raise ConfigError("head must be a non-empty string when specified")
     dtype = raw.get("dtype", "float64")
     if dtype not in {"float32", "float64"}:
         raise ConfigError("dtype must be 'float32' or 'float64'")
     device = raw.get("device", "cuda")
     if device not in {"cpu", "cuda"}:
         raise ConfigError("device must be 'cpu' or 'cuda'")
+    configured_runtime = (
+        runtime_python_override
+        or os.environ.get("MBD_CURRENT_RUNTIME_PYTHON")
+        or raw.get("runtime_python")
+        or sys.executable
+    )
+    if not isinstance(configured_runtime, str | Path) or not str(configured_runtime):
+        raise ConfigError("runtime_python must be a non-empty path")
+    runtime_path = Path(configured_runtime).expanduser()
+    if not runtime_path.is_absolute():
+        runtime_path = resolved_model_dir / runtime_path
+    # Do not resolve a venv's interpreter symlink to the system Python.
+    runtime_python = Path(os.path.abspath(runtime_path))
+    if not runtime_python.is_file() or not os.access(runtime_python, os.X_OK):
+        raise ConfigError(
+            f"runtime_python is missing or not executable: {runtime_python}"
+        )
 
     dependencies = raw.get("dependencies", [])
     if not isinstance(dependencies, list) or any(
@@ -405,8 +447,10 @@ def load_benchmark_config(
         profile_model_key=profile_model_key,
         checkpoint_relative=checkpoint_relative,
         checkpoint_path=checkpoint_path,
+        head=head,
         dtype=dtype,
         device=device,
+        runtime_python=runtime_python,
         dependencies=tuple(dependencies),
         provenance=provenance,
         tasks=tasks,
@@ -433,8 +477,10 @@ def render_effective_config(config: BenchmarkConfig) -> str:
         f"logical_model_key = {_toml_value(config.logical_model_key)}",
         f"profile_model_key = {_toml_value(config.profile_model_key)}",
         f"checkpoint = {_toml_value(config.checkpoint_relative.as_posix())}",
+        *([f"head = {_toml_value(config.head)}"] if config.head is not None else []),
         f"dtype = {_toml_value(config.dtype)}",
         f"device = {_toml_value(config.device)}",
+        f"runtime_python = {_toml_value(str(config.runtime_python))}",
         f"dependencies = {_toml_value(config.dependencies)}",
         f"output_root = {_toml_value(str(config.output_root))}",
     ]

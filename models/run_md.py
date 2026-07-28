@@ -31,6 +31,8 @@ Model dependency trees conflict, so each model resolves its own environment via
 import argparse
 import os
 
+import pandas as pd
+
 from matbench_discovery import today
 from matbench_discovery.calculators import (
     CALCULATORS,
@@ -78,6 +80,7 @@ def main() -> int:
         "--checkpoint",
         help="Override the model checkpoint/artifact for supported calculators",
     )
+    parser.add_argument("--head", help="Named head for a multi-head MACE checkpoint")
     parser.add_argument("--systems", nargs="*", help="Subset of system names")
     parser.add_argument("--n-steps", type=int, default=80_000)
     parser.add_argument("--time-step-fs", type=float, default=0.25)
@@ -116,6 +119,7 @@ def main() -> int:
                 "ref-file": args.ref_file,
                 "private-ref-file": args.private_ref_file,
                 "checkpoint": args.checkpoint,
+                "head": args.head,
                 "n-steps": args.n_steps,
                 "time-step-fs": args.time_step_fs,
                 "record-interval": args.record_interval,
@@ -148,6 +152,7 @@ def main() -> int:
         device=args.device,
         dtype=args.dtype,
         checkpoint=args.checkpoint,
+        head=args.head,
     )
     df_md = run_md_benchmark(
         calculator=calculator,
@@ -169,6 +174,25 @@ def main() -> int:
     print(f"\n{args.model} model-level MD metrics:")
     for key, val in model_metrics.items():
         print(f"  {key}: {val:.4f}" if isinstance(val, float) else f"  {key}: {val}")
+
+    if args.dry_run:
+        # The core dry-run deliberately keeps trajectories in memory. Persist only
+        # its official metrics artifact so wrappers can enforce schema/read-back
+        # acceptance without turning the smoke test into a resumable/full rollout.
+        dry_run_dir = f"{out_dir}/dry-run"
+        os.makedirs(dry_run_dir, exist_ok=True)
+        csv_path = f"{dry_run_dir}/{artifact_filename(today, 'md_metrics')}"
+        output_frame = df_md.copy()
+        output_frame.index.name = "system"
+        output_frame.to_csv(csv_path)
+        read_back = pd.read_csv(csv_path)
+        if (
+            len(read_back) != len(output_frame)
+            or "system" not in read_back
+            or read_back["system"].duplicated().any()
+        ):
+            raise ValueError(f"MD dry-run artifact failed read-back: {csv_path}")
+        print(f"Wrote and read back MD dry-run metrics at {csv_path}")
 
     if args.write_yaml and not args.dry_run:
         if model is None:  # debug models like emt have no YAML to write to

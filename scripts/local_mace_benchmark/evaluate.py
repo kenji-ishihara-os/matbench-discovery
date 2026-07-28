@@ -292,7 +292,10 @@ def evaluate_run(
             tasks[task] = _error_result(exc)
         if task == "discovery":
             try:
-                tasks["geo_opt"] = evaluate_geo_opt(resolved_run_dir / "discovery")
+                geo_opt_dir = resolved_run_dir / "geo-opt"
+                if not geo_opt_dir.is_dir():
+                    geo_opt_dir = resolved_run_dir / "discovery"
+                tasks["geo_opt"] = evaluate_geo_opt(geo_opt_dir)
             except (
                 EvaluationError,
                 FileNotFoundError,

@@ -2,6 +2,7 @@
 
 import shlex
 import sys
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -18,7 +19,7 @@ CUSTOM_MD_OPTIONS = shlex.split(
     "--out-dir /tmp/md-out --ref-file /tmp/ref.h5 "
     "--private-ref-file /tmp/private-ref.h5 --n-steps 123 --time-step-fs 0.5 "
     "--record-interval 4 --seed 7 --dtype float32 --device cuda --dry-run "
-    "--systems bulkAu bulkCu"
+    "--systems bulkAu_1500K_Kapil bulkCu_1000K_Kapil"
 )
 WRITE_MD_OPTIONS = [*DEFAULT_MD_OPTIONS, "--write-yaml"]
 
@@ -48,11 +49,51 @@ def test_run_md_cli_write_yaml_skips_non_submission_model(
     assert captured_kwargs["private_ref_file"] == "/private/ref.h5"
 
 
+def test_run_md_cli_dry_run_writes_readable_metrics_artifact(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_load_calculator(*_args: object, **_kwargs: object) -> EMT:
+        return EMT()
+
+    def fake_run_md_benchmark(**_kwargs: object) -> pd.DataFrame:
+        return pd.DataFrame(
+            {"rdf_error": [1.0], "vdos_error": [2.0]},
+            index=pd.Index(["tiny"], name="system"),
+        )
+
+    monkeypatch.setattr(RUN_MD, "load_calculator", fake_load_calculator)
+    monkeypatch.setattr(RUN_MD, "run_md_benchmark", fake_run_md_benchmark)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_md",
+            "--model",
+            "emt",
+            "--out-dir",
+            str(tmp_path),
+            "--dry-run",
+        ],
+    )
+    assert RUN_MD.main() == 0
+    artifacts = list((tmp_path / "dry-run").glob("*-md-metrics.csv.gz"))
+    assert len(artifacts) == 1
+    assert pd.read_csv(artifacts[0])["system"].tolist() == ["tiny"]
+
+
 @pytest.mark.parametrize(
     ("argv", "expected_cmd"),
     [
         (
-            ["run_md", "--model", "mace_mp_0", "--write-yaml", "--systems", "bulkAu"],
+            [
+                "run_md",
+                "--model",
+                "mace_mp_0",
+                "--write-yaml",
+                "--systems",
+                "bulkAu_1500K_Kapil",
+            ],
             None,
         ),
         (

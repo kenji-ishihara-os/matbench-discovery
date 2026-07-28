@@ -10,6 +10,7 @@ import math
 from pathlib import Path
 from typing import Final
 
+import numpy as np
 import pandas as pd
 
 from matbench_discovery.data import file_ref_name, file_ref_url
@@ -137,6 +138,32 @@ def _compare_mapping(
     }
 
 
+def _strict_result(
+    comparison: dict[str, object],
+    *,
+    completeness_pass: bool,
+    completeness_details: dict[str, object],
+    **values: object,
+) -> dict[str, object]:
+    """Keep saved-metric parity independent from artifact completeness."""
+    metric_parity = str(comparison["status"])
+    artifact_completeness = "pass" if completeness_pass else "fail"
+    strict_overall = (
+        "pass"
+        if metric_parity == "pass" and artifact_completeness == "pass"
+        else "fail"
+    )
+    return {
+        **comparison,
+        **values,
+        "status": strict_overall,
+        "metric_parity": metric_parity,
+        "artifact_completeness": artifact_completeness,
+        "strict_overall": strict_overall,
+        "completeness_details": completeness_details,
+    }
+
+
 def _discovery(model: Model, *, atol: float) -> dict[str, object]:
     from matbench_discovery.data import df_wbm
     from matbench_discovery.metrics import discovery
@@ -151,6 +178,9 @@ def _discovery(model: Model, *, atol: float) -> dict[str, object]:
     if ids.isna().any() or ids.duplicated().any():
         raise ValueError("Discovery artifact has null or duplicate material IDs")
     predictions = predictions_frame.set_index("material_id")["e_form_per_atom"]
+    finite_values = bool(
+        np.isfinite(pd.to_numeric(predictions, errors="coerce").to_numpy()).all()
+    )
     expected_ids = set(map(str, df_wbm.index))
     actual_ids = set(map(str, predictions.index))
     missing_ids = sorted(expected_ids - actual_ids)
@@ -186,33 +216,29 @@ def _discovery(model: Model, *, atol: float) -> dict[str, object]:
         if subset != "pred_file" and isinstance(values, dict)
     }
     comparison = _compare_mapping(expected, actual, atol=atol)
-    if missing_ids or unexpected_ids:
-        mismatches = comparison["mismatches"]
-        if not isinstance(mismatches, list):
-            raise TypeError("comparison mismatches must be a list")
-        mismatches.append(
-            {
-                "path": "artifact.material_ids",
-                "reason": "id_set_mismatch",
-                "missing_count": len(missing_ids),
-                "unexpected_count": len(unexpected_ids),
-                "missing_examples": missing_ids[:10],
-                "unexpected_examples": unexpected_ids[:10],
-            }
-        )
-        comparison["status"] = "fail"
-    return {
-        **comparison,
-        "artifact": _artifact_info(path, yaml_block["pred_file"]),
-        "material_ids": len(predictions),
-        "coverage": {
+    completeness = {
+        "schema": "pass",
+        "canonical_ids": ("pass" if not missing_ids and not unexpected_ids else "fail"),
+        "finite_values": "pass" if finite_values else "fail",
+        "missing_count": len(missing_ids),
+        "unexpected_count": len(unexpected_ids),
+        "missing_examples": missing_ids[:10],
+        "unexpected_examples": unexpected_ids[:10],
+    }
+    return _strict_result(
+        comparison,
+        completeness_pass=not missing_ids and not unexpected_ids and finite_values,
+        completeness_details=completeness,
+        artifact=_artifact_info(path, yaml_block["pred_file"]),
+        material_ids=len(predictions),
+        coverage={
             "expected_ids": len(expected_ids),
             "actual_ids": len(actual_ids),
             "missing_ids": len(missing_ids),
             "unexpected_ids": len(unexpected_ids),
         },
-        "actual_metrics": actual,
-    }
+        actual_metrics=actual,
+    )
 
 
 def _fetch_analysis(model: Model, block: dict[str, object]) -> Path:
@@ -262,11 +288,27 @@ def _geo_opt(model: Model, *, atol: float) -> dict[str, object]:
         }
         artifacts.append(_artifact_info(path, block_value["analysis_file"]))
     comparison = _compare_mapping(expected, actual, atol=atol)
-    return {
-        **comparison,
-        "artifacts": artifacts,
-        "actual_metrics": actual,
-    }
+    expected_blocks = sum(str(key).startswith("symprec=") for key in yaml_block)
+    finite_values = all(
+        math.isfinite(value)
+        for metrics in actual.values()
+        if isinstance(metrics, dict)
+        for value in metrics.values()
+        if isinstance(value, float)
+    )
+    complete = len(artifacts) == expected_blocks and finite_values
+    return _strict_result(
+        comparison,
+        completeness_pass=complete,
+        completeness_details={
+            "schema": "pass",
+            "declared_analysis_artifacts": expected_blocks,
+            "validated_analysis_artifacts": len(artifacts),
+            "finite_values": "pass" if finite_values else "fail",
+        },
+        artifacts=artifacts,
+        actual_metrics=actual,
+    )
 
 
 def _kappa(model: Model, *, atol: float) -> dict[str, object]:
@@ -279,8 +321,12 @@ def _kappa(model: Model, *, atol: float) -> dict[str, object]:
         raise ValueError(f"{model.name} has no kappa artifact")
     path = Path(path_value)
     predictions = read_kappa_json(str(path))
-    if len(predictions) != 103 or not predictions.index.is_unique:
-        raise ValueError("Kappa artifact must contain 103 unique material IDs")
+    from matbench_discovery.enums import DataFiles
+
+    reference = read_kappa_json(DataFiles.phonondb_pbe_103_kappa_no_nac.path)
+    exact_ids = predictions.index.is_unique and set(predictions.index) == set(
+        reference.index
+    )
     raw = evaluate_kappa_predictions(predictions)
     key_map = {
         "κ_SRME": "srme",
@@ -296,12 +342,21 @@ def _kappa(model: Model, *, atol: float) -> dict[str, object]:
     }
     expected = {key: yaml_block[key] for key in key_map}
     comparison = _compare_mapping(expected, actual, atol=atol)
-    return {
-        **comparison,
-        "artifact": _artifact_info(path, yaml_block["pred_file"]),
-        "material_ids": len(predictions),
-        "actual_metrics": actual,
-    }
+    finite_values = all(value is None or math.isfinite(value) for value in raw.values())
+    return _strict_result(
+        comparison,
+        completeness_pass=exact_ids and finite_values,
+        completeness_details={
+            "schema": "pass",
+            "canonical_ids": "pass" if exact_ids else "fail",
+            "expected_ids": len(reference),
+            "actual_ids": len(predictions),
+            "finite_values": "pass" if finite_values else "fail",
+        },
+        artifact=_artifact_info(path, yaml_block["pred_file"]),
+        material_ids=len(predictions),
+        actual_metrics=actual,
+    )
 
 
 def _md(model: Model, *, atol: float) -> dict[str, object]:
@@ -332,12 +387,38 @@ def _md(model: Model, *, atol: float) -> dict[str, object]:
     if int(expected.get("n_systems", -1)) != len(frame):
         raise ValueError("MD YAML n_systems does not match the public artifact")
     comparison = _compare_mapping(expected, actual, atol=atol)
-    return {
-        **comparison,
-        "artifact": _artifact_info(path, yaml_block["pred_file"]),
-        "systems": len(frame),
-        "actual_metrics": actual,
-    }
+    numeric = frame.select_dtypes(include="number")
+    pressure_columns = [
+        column for column in numeric if str(column).startswith("pressure_")
+    ]
+    required_numeric = numeric.drop(columns=pressure_columns)
+    finite_required = bool(np.isfinite(required_numeric.to_numpy()).all())
+    finite_defined_pressure = all(
+        np.isfinite(numeric[column].dropna().to_numpy()).all()
+        for column in pressure_columns
+    )
+    # MD explicitly emits NaN pressure metrics when a reference or prediction
+    # trajectory has no stress. Those protocol-defined inapplicable cells are not
+    # failed predictions and are excluded by the official aggregate helper.
+    finite_values = finite_required and finite_defined_pressure
+    undefined_pressure_values = int(numeric[pressure_columns].isna().sum().sum())
+    expected_n = int(expected.get("n_systems", -1))
+    complete = len(frame) == expected_n and frame.index.is_unique and finite_values
+    return _strict_result(
+        comparison,
+        completeness_pass=complete,
+        completeness_details={
+            "schema": "pass",
+            "expected_systems": expected_n,
+            "actual_systems": len(frame),
+            "unique_systems": bool(frame.index.is_unique),
+            "finite_values": "pass" if finite_values else "fail",
+            "protocol_defined_undefined_pressure_values": undefined_pressure_values,
+        },
+        artifact=_artifact_info(path, yaml_block["pred_file"]),
+        systems=len(frame),
+        actual_metrics=actual,
+    )
 
 
 def _model_metric_path(model: Model, task: str) -> tuple[Path, object]:
@@ -379,13 +460,25 @@ def _diatomics(model: Model, *, atol: float) -> dict[str, object]:
         if key not in DIATOMIC_METADATA_KEYS
     }
     comparison = _compare_mapping(expected, actual, atol=atol)
-    return {
-        **comparison,
-        "artifact": _artifact_info(path, reference),
-        "curves": len(curves.homo_nuclear),
-        "scored_elements": len(metrics),
-        "actual_metrics": actual,
-    }
+    finite_values = all(
+        math.isfinite(float(value))
+        for value in actual.values()
+        if isinstance(value, int | float)
+    )
+    complete = len(curves.homo_nuclear) > 0 and finite_values
+    return _strict_result(
+        comparison,
+        completeness_pass=complete,
+        completeness_details={
+            "schema": "pass",
+            "homonuclear_curves": len(curves.homo_nuclear),
+            "finite_metrics": "pass" if finite_values else "fail",
+        },
+        artifact=_artifact_info(path, reference),
+        curves=len(curves.homo_nuclear),
+        scored_elements=len(metrics),
+        actual_metrics=actual,
+    )
 
 
 def render_markdown(report: dict[str, object]) -> str:
@@ -449,19 +542,41 @@ def compare_reference(
         ) as exc:
             task_results[task] = {
                 "status": "fail",
+                "metric_parity": "fail",
+                "artifact_completeness": "fail",
+                "strict_overall": "fail",
                 "error": f"{type(exc).__name__}: {exc}",
                 "mismatches": [],
             }
+    metric_parity = (
+        "pass"
+        if all(result["metric_parity"] == "pass" for result in task_results.values())
+        else "fail"
+    )
+    artifact_completeness = (
+        "pass"
+        if all(
+            result["artifact_completeness"] == "pass"
+            for result in task_results.values()
+        )
+        else "fail"
+    )
+    strict_overall = (
+        "pass"
+        if metric_parity == "pass" and artifact_completeness == "pass"
+        else "fail"
+    )
     return {
         "schema_version": 1,
         "generated_at": utc_now(),
         "model": model.name,
         "model_key": model.key,
-        "status": (
-            "pass"
-            if all(result["status"] == "pass" for result in task_results.values())
-            else "fail"
-        ),
+        "status": strict_overall,
+        "metric_parity": metric_parity,
+        "artifact_completeness": artifact_completeness,
+        "strict_overall": strict_overall,
+        "result_source": "official_artifact_current_evaluator",
+        "protocol_source": "model_yaml",
         "float_absolute_tolerance": atol,
         "tasks": task_results,
     }

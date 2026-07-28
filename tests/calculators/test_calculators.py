@@ -173,6 +173,15 @@ def test_mace_checkpoint_override_preserves_defaults(
         "enable_cueq": True,
     }
 
+    load_calculator(
+        model_key,
+        device="cpu",
+        dtype="float64",
+        checkpoint=str(checkpoint),
+        head="omat_pbe",
+    )
+    assert calls[-1]["head"] == "omat_pbe"
+
 
 def test_explicit_checkpoint_validation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -197,6 +206,8 @@ def test_explicit_checkpoint_validation(
     )
     with pytest.raises(ValueError, match="does not support"):
         load_calculator("emt", device="cpu", checkpoint=str(checkpoint))
+    with pytest.raises(ValueError, match="named model head"):
+        load_calculator("emt", device="cpu", head="unsupported")
 
 
 def test_corrected_model_factory_contracts() -> None:

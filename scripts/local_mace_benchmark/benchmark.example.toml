@@ -5,7 +5,16 @@ profile_model_key = "mace-mp-0"
 checkpoint = "checkpoint.model"
 dtype = "float64"
 device = "cuda"
-dependencies = ["mace-torch==0.3.16"]
+# This must be the separately resolved current runtime, not a historical model-card
+# environment. Keep the venv symlink path (do not replace it with /usr/bin/python).
+runtime_python = "/path/to/current-mace-runtime/.venv/bin/python"
+dependencies = [
+  "mace-torch",
+  "torch selected for the installed CUDA driver",
+  "cuequivariance",
+  "cuequivariance-torch",
+  "cuequivariance-ops-torch-cu12",
+]
 # Relative paths resolve from <model-dir>.
 output_root = "../mbd-runs"
 
@@ -15,6 +24,10 @@ dataset = "replace-with-training-dataset-version"
 
 [tasks.discovery]
 n_shards = 32
+max_force = 0.05
+max_steps = 500
+ase_optimizer = "FIRE"
+cell_filter = "FrechetCellFilter"
 
 [tasks.kappa]
 n_shards = 16
@@ -22,7 +35,7 @@ dry_run_size = 1
 
 [tasks.md]
 # Used only by subset mode. Omit to make subset use the official bounded dry-run.
-subset_systems = ["bulkAu"]
+subset_systems = ["bulkAu_1500K_Kapil"]
 subset_n_steps = 200
 
 [tasks.diatomics]

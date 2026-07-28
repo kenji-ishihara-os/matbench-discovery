@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -34,8 +33,6 @@ def test_validate_and_print_commands(
                 str(model_dir),
                 "--repo-root",
                 str(repo_root),
-                "--uv",
-                sys.executable,
                 "--print-commands",
                 "dry-run",
             ]
@@ -53,6 +50,54 @@ def test_full_requires_confirmation(model_dir: Path) -> None:
         benchmark.main(["--model-dir", str(model_dir), "full"])
 
 
+def test_current_md_subset_names_are_validated_before_execution(
+    model_dir: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    reference = tmp_path / "reference.h5"
+    reference.write_bytes(b"test fixture")
+    monkeypatch.setattr(
+        benchmark,
+        "dataset_inventory",
+        lambda _root: {"md_reference": {"exists": True, "path": str(reference)}},
+    )
+    monkeypatch.setattr(
+        "matbench_discovery.md.list_reference_systems",
+        lambda _path: ["current-system"],
+    )
+    config = benchmark.load_benchmark_config(model_dir)
+    with pytest.raises(benchmark.ConfigError, match="Unknown MD subset systems"):
+        benchmark._validate_md_subset_systems(config, tmp_path)  # noqa: SLF001
+
+
+def test_direct_full_requires_all_gate_fields(model_dir: Path, tmp_path: Path) -> None:
+    gate = tmp_path / "gate.json"
+    gate.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "all_dry_runs_passed": True,
+                "bounded_subsets_passed": True,
+                "resource_estimate_reviewed": True,
+                "storage_checked": True,
+                "scheduler_limits_known": False,
+                "authorize_full_execution": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(SystemExit, match="2"):
+        benchmark.main(
+            [
+                "--model-dir",
+                str(model_dir),
+                "--confirm-expensive-run",
+                "--full-gate-file",
+                str(gate),
+                "full",
+            ]
+        )
+
+
 def test_slurm_only_creates_reproducible_run_directory(
     model_dir: Path, tmp_path: Path
 ) -> None:
@@ -67,8 +112,6 @@ def test_slurm_only_creates_reproducible_run_directory(
                 str(repo_root),
                 "--run-dir",
                 str(run_dir),
-                "--uv",
-                sys.executable,
                 "--confirm-expensive-run",
                 "--slurm-only",
                 "full",
@@ -76,11 +119,14 @@ def test_slurm_only_creates_reproducible_run_directory(
         )
         == 0
     )
-    manifest = json.loads((run_dir / "run-manifest.json").read_text())
+    manifest = json.loads((run_dir / "manifest.json").read_text())
     assert manifest["status"] == "planned"
     assert manifest["mode"] == "full"
     assert manifest["checkpoint"]["sha256"]
+    assert manifest["environment"]["historical_dependencies_injected"] is False
+    assert manifest["environment"]["current_runtime"]["runtime_profile_hash"]
     assert (run_dir / "effective-config.toml").is_file()
+    assert (run_dir / "effective-config.json").is_file()
     assert (run_dir / "slurm/discovery-array.sh").is_file()
 
 
@@ -97,8 +143,6 @@ def test_existing_run_requires_explicit_resume(model_dir: Path, tmp_path: Path) 
                 str(repo_root),
                 "--run-dir",
                 str(run_dir),
-                "--uv",
-                sys.executable,
                 "--slurm-only",
                 "dry-run",
             ]
@@ -115,8 +159,6 @@ def test_resume_rejects_mode_or_config_drift(model_dir: Path, tmp_path: Path) ->
         str(repo_root),
         "--run-dir",
         str(run_dir),
-        "--uv",
-        sys.executable,
         "--slurm-only",
     ]
     assert benchmark.main([*base_args, "dry-run"]) == 0

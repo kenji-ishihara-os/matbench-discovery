@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import tomllib
 from typing import TYPE_CHECKING
 
@@ -94,6 +95,35 @@ def test_manifest_config_is_strict_json(model_dir: Path) -> None:
     data = load_benchmark_config(model_dir).as_manifest_dict()
     serialized = json.dumps(data, allow_nan=False)
     assert "local-mace-test" in serialized
+
+
+def test_runtime_python_preserves_venv_or_symlink_path(
+    model_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("MBD_CURRENT_RUNTIME_PYTHON", raising=False)
+    runtime_link = model_dir / "runtime-python"
+    runtime_link.symlink_to(sys.executable)
+    config_path = model_dir / "benchmark.toml"
+    config_path.write_text(
+        config_path.read_text(encoding="utf-8").replace(
+            'output_root = "../runs"',
+            f'output_root = "../runs"\nruntime_python = "{runtime_link}"',
+        ),
+        encoding="utf-8",
+    )
+    config = load_benchmark_config(model_dir)
+    assert config.runtime_python == runtime_link.absolute()
+    assert config.runtime_python != runtime_link.resolve()
+
+
+def test_explicit_checkpoint_override_is_hashed_as_selected_file(
+    model_dir: Path,
+) -> None:
+    override = model_dir.parent / "explicit model with spaces.model"
+    override.write_bytes(b"explicit checkpoint")
+    config = load_benchmark_config(model_dir, checkpoint_override=override)
+    assert config.checkpoint_path == override.resolve()
+    assert config.checkpoint_relative == override.resolve()
 
 
 def test_only_explicit_task_tables_are_enabled(model_dir: Path) -> None:

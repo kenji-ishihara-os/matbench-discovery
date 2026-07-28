@@ -13,7 +13,7 @@ from scripts.local_mace_benchmark.slurm import render_slurm_scripts
 def test_dry_run_commands_use_only_shared_runners(model_dir: Path) -> None:
     config = load_benchmark_config(model_dir)
     run_dir = model_dir.parent / "run with spaces"
-    commands = build_commands(config, "dry-run", run_dir, uv_executable="/opt/uv")
+    commands = build_commands(config, "dry-run", run_dir)
     assert {command.task for command in commands} == {
         "discovery",
         "kappa",
@@ -23,6 +23,8 @@ def test_dry_run_commands_use_only_shared_runners(model_dir: Path) -> None:
     assert all("--checkpoint" in command.argv for command in commands)
     assert all(str(config.checkpoint_path) in command.argv for command in commands)
     assert all("--write-yaml" not in command.argv for command in commands)
+    assert all(command.argv[0] == str(config.runtime_python) for command in commands)
+    assert all("pymatgen==2023.7.14" not in command.argv for command in commands)
     assert all(
         shlex.split(command.shell_command) == list(command.argv) for command in commands
     )
@@ -35,7 +37,9 @@ def test_subset_commands_are_bounded(model_dir: Path) -> None:
     commands = build_commands(config, "subset", model_dir.parent / "run")
     md_command = next(command for command in commands if command.task == "md")
     assert md_command.argv[md_command.argv.index("--n-steps") + 1] == "100"
-    assert md_command.argv[md_command.argv.index("--systems") + 1] == "bulkAu"
+    assert (
+        md_command.argv[md_command.argv.index("--systems") + 1] == "bulkAu_1500K_Kapil"
+    )
     diatomic = next(command for command in commands if command.task == "diatomics")
     assert diatomic.argv[diatomic.argv.index("--max-z") + 1] == "4"
     discovery = [command for command in commands if command.task == "discovery"]
@@ -61,7 +65,6 @@ def test_slurm_generation_never_submits_or_writes_yaml(model_dir: Path) -> None:
         run_dir=model_dir.parent / "full run",
         repo_root=Path(__file__).resolve().parents[2],
         commit="a" * 40,
-        uv_executable="/opt/uv",
     )
     assert {
         "discovery-array.sh",

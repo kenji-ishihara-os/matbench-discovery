@@ -7,8 +7,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from matbench_discovery.calculators import CALCULATORS
-
 if TYPE_CHECKING:
     from scripts.local_mace_benchmark.config import BenchmarkConfig
 
@@ -30,16 +28,12 @@ class PlannedCommand:
         return shlex.join(self.argv)
 
 
-def _isolated_command(
+def _runtime_command(
     config: BenchmarkConfig,
     script: str,
     args: list[str],
-    *,
-    uv_executable: str,
 ) -> tuple[str, ...]:
-    command = CALCULATORS[config.profile_model_key].uv_run_cmd(script, *args)
-    command[0] = uv_executable
-    return tuple(command)
+    return (str(config.runtime_python), script, *args)
 
 
 def _common_args(
@@ -57,6 +51,8 @@ def _common_args(
     ]
     if include_device:
         args.extend(("--device", config.device))
+    if config.head is not None:
+        args.extend(("--head", config.head))
     return args
 
 
@@ -66,10 +62,16 @@ def _append_value(args: list[str], option: str, value: object | None) -> None:
 
 
 def _discovery_commands(
-    config: BenchmarkConfig, mode: str, run_dir: Path, uv_executable: str
+    config: BenchmarkConfig, mode: str, run_dir: Path
 ) -> list[PlannedCommand]:
     settings = config.task_options("discovery")
     common = _common_args(config, out_dir=run_dir / "discovery")
+    common.extend(
+        (
+            "--geo-opt-file",
+            str(run_dir / "geo-opt" / f"{mode}-geo-opt.jsonl.gz"),
+        )
+    )
     for key in ("max_force", "max_steps", "ase_optimizer", "cell_filter"):
         _append_value(common, key, settings.get(key))
     n_shards = int(settings.get("n_shards", 1)) if mode == "full" else 1
@@ -81,11 +83,10 @@ def _discovery_commands(
         PlannedCommand(
             "discovery",
             f"shard-{index:03d}",
-            _isolated_command(
+            _runtime_command(
                 config,
                 "models/run_discovery.py",
                 [*run_args, "--shard-index", str(index)],
-                uv_executable=uv_executable,
             ),
             expensive,
         )
@@ -98,11 +99,10 @@ def _discovery_commands(
         PlannedCommand(
             "discovery",
             "merge",
-            _isolated_command(
+            _runtime_command(
                 config,
                 "models/run_discovery.py",
                 merge_args,
-                uv_executable=uv_executable,
             ),
             expensive,
         )
@@ -111,7 +111,7 @@ def _discovery_commands(
 
 
 def _kappa_commands(
-    config: BenchmarkConfig, mode: str, run_dir: Path, uv_executable: str
+    config: BenchmarkConfig, mode: str, run_dir: Path
 ) -> list[PlannedCommand]:
     settings = config.task_options("kappa")
     common = _common_args(config, out_dir=run_dir / "kappa")
@@ -128,11 +128,10 @@ def _kappa_commands(
         PlannedCommand(
             "kappa",
             f"shard-{index:03d}",
-            _isolated_command(
+            _runtime_command(
                 config,
                 "models/run_kappa.py",
                 [*run_args, "--shard-index", str(index)],
-                uv_executable=uv_executable,
             ),
             expensive,
         )
@@ -147,11 +146,10 @@ def _kappa_commands(
         PlannedCommand(
             "kappa",
             "merge",
-            _isolated_command(
+            _runtime_command(
                 config,
                 "models/run_kappa.py",
                 merge_args,
-                uv_executable=uv_executable,
             ),
             expensive,
         )
@@ -160,7 +158,7 @@ def _kappa_commands(
 
 
 def _md_commands(
-    config: BenchmarkConfig, mode: str, run_dir: Path, uv_executable: str
+    config: BenchmarkConfig, mode: str, run_dir: Path
 ) -> list[PlannedCommand]:
     settings = config.task_options("md")
     args = _common_args(config, out_dir=run_dir / "md")
@@ -178,16 +176,14 @@ def _md_commands(
         PlannedCommand(
             "md",
             "run",
-            _isolated_command(
-                config, "models/run_md.py", args, uv_executable=uv_executable
-            ),
+            _runtime_command(config, "models/run_md.py", args),
             mode == "full",
         )
     ]
 
 
 def _diatomic_commands(
-    config: BenchmarkConfig, mode: str, run_dir: Path, uv_executable: str
+    config: BenchmarkConfig, mode: str, run_dir: Path
 ) -> list[PlannedCommand]:
     settings = config.task_options("diatomics")
     args = _common_args(config, out_dir=run_dir / "diatomics")
@@ -212,11 +208,10 @@ def _diatomic_commands(
         PlannedCommand(
             "diatomics",
             "run",
-            _isolated_command(
+            _runtime_command(
                 config,
                 "models/run_diatomics.py",
                 args,
-                uv_executable=uv_executable,
             ),
             mode == "full",
         )
@@ -227,8 +222,6 @@ def build_commands(
     config: BenchmarkConfig,
     mode: str,
     run_dir: str | Path,
-    *,
-    uv_executable: str = "uv",
 ) -> list[PlannedCommand]:
     """Build official runner commands without ever adding ``--write-yaml``."""
     if mode not in RUN_MODES:
@@ -242,7 +235,7 @@ def build_commands(
         "diatomics": _diatomic_commands,
     }
     for task in config.enabled_tasks:
-        commands.extend(builders[task](config, mode, resolved_run_dir, uv_executable))
+        commands.extend(builders[task](config, mode, resolved_run_dir))
     if any("--write-yaml" in command.argv for command in commands):
         raise AssertionError("Local checkpoint commands must never write model YAML")
     return commands

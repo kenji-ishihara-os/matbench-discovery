@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
-import shutil
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,6 +29,10 @@ from scripts.local_mace_benchmark.provenance import (
     utc_now,
     write_manifest,
 )
+from scripts.local_mace_benchmark.runtime import (
+    build_runtime_profile,
+    write_runtime_bundle,
+)
 from scripts.local_mace_benchmark.slurm import write_slurm_scripts
 
 MODES = ("validate", "dry-run", "subset", "full", "score-only")
@@ -45,7 +49,18 @@ def build_parser() -> argparse.ArgumentParser:
         default="validate",
         help="Safe default: validate",
     )
-    parser.add_argument("--model-dir", required=True)
+    parser.add_argument(
+        "--model-dir",
+        help="Model directory; defaults to the CUSTOM_MODEL_DIR environment variable",
+    )
+    parser.add_argument(
+        "--checkpoint",
+        help="Explicit checkpoint override; defaults to CUSTOM_CHECKPOINT",
+    )
+    parser.add_argument(
+        "--runtime-python",
+        help="Current-compatible runner Python; defaults to config/environment/current",
+    )
     parser.add_argument("--repo-root", help="Defaults to this checkout")
     parser.add_argument("--run-id")
     parser.add_argument("--run-dir")
@@ -65,7 +80,10 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Required for full mode; acknowledges WBM/103/20 ps/H-U cost",
     )
-    parser.add_argument("--uv", help="uv executable; defaults to PATH lookup")
+    parser.add_argument(
+        "--full-gate-file",
+        help="Required for direct full execution after all dry/subset/resource gates",
+    )
     return parser
 
 
@@ -75,25 +93,56 @@ def _repo_root(value: str | None) -> Path:
         if value
         else Path(__file__).resolve().parents[2]
     )
-    if not (root / "pyproject.toml").is_file() or not (root / ".git").is_dir():
+    if not (root / "pyproject.toml").is_file() or not (root / ".git").exists():
         raise ConfigError(f"Not a Matbench Discovery Git checkout: {root}")
     return root
 
 
-def _resolve_uv(value: str | None) -> str:
-    if value:
-        executable = Path(value).expanduser()
-        if executable.parent != Path("."):
-            resolved = executable.resolve()
-            if not resolved.is_file():
-                raise ConfigError(f"uv executable does not exist: {resolved}")
-            return str(resolved)
-        found = shutil.which(value)
-    else:
-        found = shutil.which("uv")
-    if not found:
-        raise ConfigError("uv was not found; pass --uv /absolute/path/to/uv")
-    return found
+def _model_dir(value: str | None) -> str:
+    selected = value or os.environ.get("CUSTOM_MODEL_DIR")
+    if not selected:
+        raise ConfigError("--model-dir is required unless CUSTOM_MODEL_DIR is set")
+    return selected
+
+
+def _validate_md_subset_systems(config: BenchmarkConfig, repository_root: Path) -> None:
+    """Fail before costly tasks when configured MD systems are not in current data."""
+    if "md" not in config.enabled_tasks:
+        return
+    selected = config.task_options("md").get("subset_systems")
+    if not isinstance(selected, list) or not selected:
+        return
+    reference = dataset_inventory(repository_root)["md_reference"]
+    if reference.get("exists") is not True:
+        return
+    from matbench_discovery.md import list_reference_systems
+
+    available = set(list_reference_systems(str(reference["path"])))
+    missing = sorted(set(map(str, selected)) - available)
+    if missing:
+        raise ConfigError(
+            f"Unknown MD subset systems in current reference: {missing}; "
+            f"available systems: {sorted(available)}"
+        )
+
+
+def _validate_full_gate(path_value: str | None) -> dict[str, object]:
+    if not path_value:
+        raise ConfigError("Direct full execution requires --full-gate-file")
+    path = Path(path_value).expanduser().resolve()
+    gate = _read_manifest(path)
+    required_true = (
+        "all_dry_runs_passed",
+        "bounded_subsets_passed",
+        "resource_estimate_reviewed",
+        "storage_checked",
+        "scheduler_limits_known",
+        "authorize_full_execution",
+    )
+    failed = [key for key in required_true if gate.get(key) is not True]
+    if gate.get("schema_version") != 1 or failed:
+        raise ConfigError(f"Full gate is not satisfied; false/missing fields: {failed}")
+    return gate
 
 
 def _generated_run_id(config: BenchmarkConfig, mode: str) -> str:
@@ -122,6 +171,32 @@ def _write_effective_config(config: BenchmarkConfig, run_dir: Path) -> None:
     temporary = path.with_suffix(".toml.tmp")
     temporary.write_text(render_effective_config(config), encoding="utf-8")
     temporary.replace(path)
+    json_path = run_dir / "effective-config.json"
+    temporary_json = json_path.with_suffix(".json.tmp")
+    temporary_json.write_text(
+        json.dumps(
+            config.as_manifest_dict(),
+            indent=2,
+            sort_keys=True,
+            allow_nan=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    temporary_json.replace(json_path)
+
+
+def _runtime_protocol(config: BenchmarkConfig) -> dict[str, object]:
+    """Return all run semantics that must invalidate a runtime resume."""
+    return {
+        "logical_model_key": config.logical_model_key,
+        "profile_model_key": config.profile_model_key,
+        "head": config.head,
+        "dtype": config.dtype,
+        "device": config.device,
+        "tasks": config.tasks,
+        "historical_dependency_injection": False,
+    }
 
 
 def _new_manifest(
@@ -131,6 +206,7 @@ def _new_manifest(
     run_dir: Path,
     repository: dict[str, object],
     checkpoint_sha256: str,
+    runtime_profile: dict[str, object],
 ) -> dict[str, Any]:
     profile = Model.from_ref(config.profile_model_key)
     environment = profile.metadata.get("environment") or {}
@@ -154,9 +230,11 @@ def _new_manifest(
         "configuration": config.as_manifest_dict(),
         "repository": repository,
         "environment": {
-            "installed": installed_versions(),
-            "profile_declared": environment,
-            "user_declared_dependencies": list(config.dependencies),
+            "orchestrator_installed": installed_versions(),
+            "historical_profile_read_only": environment,
+            "current_runtime": runtime_profile,
+            "historical_dependencies_injected": False,
+            "requested_current_dependencies": list(config.dependencies),
             "user_provenance": config.provenance,
         },
         "datasets": dataset_inventory(repository["root"]),
@@ -185,6 +263,7 @@ def _validate_resume(
     *,
     repository_commit: str,
     checkpoint_sha256: str,
+    runtime_profile_hash: str,
     mode: str | None = None,
 ) -> None:
     expected = {
@@ -213,6 +292,15 @@ def _validate_resume(
         raise ConfigError(
             f"Cannot resume: manifest mode={manifest.get('mode')!r}, expected {mode!r}"
         )
+    environment = manifest.get("environment")
+    current_runtime = (
+        environment.get("current_runtime") if isinstance(environment, dict) else None
+    )
+    if (
+        not isinstance(current_runtime, dict)
+        or current_runtime.get("runtime_profile_hash") != runtime_profile_hash
+    ):
+        raise ConfigError("Cannot resume: current runtime profile hash differs")
     if manifest.get("configuration") != config.as_manifest_dict():
         raise ConfigError(
             "Cannot resume: benchmark.toml or its resolved paths differ from manifest"
@@ -227,8 +315,9 @@ def _prepare_run(
     resume: bool,
     repository: dict[str, object],
     checkpoint_sha256: str,
+    runtime_profile: dict[str, object],
 ) -> tuple[dict[str, Any], Path]:
-    manifest_path = run_dir / "run-manifest.json"
+    manifest_path = run_dir / "manifest.json"
     if run_dir.exists():
         if not resume:
             raise ConfigError(
@@ -240,13 +329,14 @@ def _prepare_run(
             config,
             repository_commit=str(repository["commit"]),
             checkpoint_sha256=checkpoint_sha256,
+            runtime_profile_hash=str(runtime_profile["runtime_profile_hash"]),
             mode=mode,
         )
     else:
         if resume:
             raise ConfigError(f"Cannot resume missing run directory: {run_dir}")
         run_dir.mkdir(parents=True)
-        for directory in ("logs", *config.enabled_tasks):
+        for directory in ("logs", "runtime", "geo-opt", *config.enabled_tasks):
             (run_dir / directory).mkdir()
         manifest = _new_manifest(
             config,
@@ -254,19 +344,28 @@ def _prepare_run(
             run_dir=run_dir,
             repository=repository,
             checkpoint_sha256=checkpoint_sha256,
+            runtime_profile=runtime_profile,
         )
         _write_effective_config(config, run_dir)
+        write_runtime_bundle(run_dir / "runtime", runtime_profile)
         write_manifest(manifest_path, manifest)
     return manifest, manifest_path
 
 
-def _print_validation(config: BenchmarkConfig, repository: dict[str, object]) -> None:
+def _print_validation(
+    config: BenchmarkConfig,
+    repository: dict[str, object],
+    runtime_profile: dict[str, object],
+) -> None:
     output = {
         "status": "valid",
         "configuration": config.as_manifest_dict(),
         "checkpoint_sha256": sha256_file(config.checkpoint_path),
         "repository_commit": repository["commit"],
         "repository_dirty": repository["dirty"],
+        "runtime_profile_hash": runtime_profile["runtime_profile_hash"],
+        "runtime_python": str(config.runtime_python),
+        "historical_dependencies_injected": False,
     }
     print(json.dumps(output, indent=2, sort_keys=True, allow_nan=False))
 
@@ -315,10 +414,21 @@ def main(raw_args: list[str] | None = None) -> int:  # noqa: PLR0911
     try:
         repository_root = _repo_root(args.repo_root)
         config = load_benchmark_config(
-            args.model_dir, default_output_root=repository_root.parent / "mbd-runs"
+            _model_dir(args.model_dir),
+            default_output_root=repository_root.parent / "mbd-runs",
+            checkpoint_override=args.checkpoint or os.environ.get("CUSTOM_CHECKPOINT"),
+            runtime_python_override=args.runtime_python,
         )
+        _validate_md_subset_systems(config, repository_root)
         repository = git_snapshot(repository_root)
         checkpoint_sha256 = sha256_file(config.checkpoint_path)
+        runtime_profile = build_runtime_profile(
+            config.runtime_python,
+            repository_commit=str(repository["commit"]),
+            repository_state_hash=str(repository["source_state_hash"]),
+            protocol=_runtime_protocol(config),
+            requested_dependencies=config.dependencies,
+        )
 
         if args.mode == "validate":
             if args.resume or args.slurm_only or args.print_commands:
@@ -326,11 +436,13 @@ def main(raw_args: list[str] | None = None) -> int:  # noqa: PLR0911
                     "validate does not accept --resume, --slurm-only, or "
                     "--print-commands"
                 )
-            _print_validation(config, repository)
+            _print_validation(config, repository, runtime_profile)
             return 0
 
         if args.mode == "full" and not args.confirm_expensive_run:
             parser.error("full requires --confirm-expensive-run")
+        if args.mode == "full" and not args.print_commands and not args.slurm_only:
+            _validate_full_gate(args.full_gate_file)
         if args.mode == "score-only" and not args.run_dir:
             parser.error("score-only requires --run-dir")
         if args.mode == "score-only" and (args.print_commands or args.slurm_only):
@@ -343,19 +455,17 @@ def main(raw_args: list[str] | None = None) -> int:  # noqa: PLR0911
             run_dir=args.run_dir,
         )
         if args.mode == "score-only":
-            manifest = _read_manifest(run_dir / "run-manifest.json")
+            manifest = _read_manifest(run_dir / "manifest.json")
             _validate_resume(
                 manifest,
                 config,
                 repository_commit=str(repository["commit"]),
                 checkpoint_sha256=checkpoint_sha256,
+                runtime_profile_hash=str(runtime_profile["runtime_profile_hash"]),
             )
             return _score_existing(config, run_dir=run_dir, manifest=manifest)
 
-        uv_executable = _resolve_uv(args.uv)
-        commands = build_commands(
-            config, args.mode, run_dir, uv_executable=uv_executable
-        )
+        commands = build_commands(config, args.mode, run_dir)
         if args.print_commands:
             for command in commands:
                 print(f"# {command.task}/{command.phase}")
@@ -369,13 +479,13 @@ def main(raw_args: list[str] | None = None) -> int:  # noqa: PLR0911
             resume=args.resume,
             repository=repository,
             checkpoint_sha256=checkpoint_sha256,
+            runtime_profile=runtime_profile,
         )
         slurm_paths = write_slurm_scripts(
             config,
             run_dir=run_dir,
             repo_root=repository_root,
             commit=str(repository["commit"]),
-            uv_executable=uv_executable,
         )
         manifest["slurm_scripts"] = [str(path) for path in slurm_paths]
         _update_manifest(manifest_path, manifest)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.metadata
 import json
 import os
@@ -76,8 +77,38 @@ def git_snapshot(repo_root: str | Path) -> dict[str, object]:
         "branch": _git(root, "branch", "--show-current"),
         "dirty": bool(status),
         "status_porcelain": status.splitlines(),
+        "source_state_hash": source_state_hash(root),
         "remotes": remotes,
     }
+
+
+def source_state_hash(repo_root: str | Path) -> str:
+    """Hash tracked/untracked benchmark source while excluding outputs and caches."""
+    root = Path(repo_root).resolve()
+    paths = _git(
+        root,
+        "ls-files",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "--",
+        "pyproject.toml",
+        "matbench_discovery",
+        "models",
+        "scripts/local_mace_benchmark",
+    ).splitlines()
+    files: dict[str, str] = {}
+    for relative in sorted(paths):
+        path = root / relative
+        if not path.is_file():
+            continue
+        digest = hashlib.sha256()
+        with path.open("rb") as file:
+            for chunk in iter(lambda: file.read(1024 * 1024), b""):
+                digest.update(chunk)
+        files[relative] = digest.hexdigest()
+    payload = json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(payload).hexdigest()
 
 
 def installed_versions() -> dict[str, str | None]:

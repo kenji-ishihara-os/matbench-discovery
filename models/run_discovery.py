@@ -108,6 +108,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--checkpoint",
         help="Override the model checkpoint/artifact for supported calculators",
     )
+    parser.add_argument("--head", help="Named head for a multi-head MACE checkpoint")
     parser.add_argument("--dtype", choices=("float64", "float32"), default="float64")
     parser.add_argument("--device", choices=("cpu", "cuda"))
     parser.add_argument("--max-force", type=float)
@@ -177,6 +178,7 @@ def _print_cmd_args(args: argparse.Namespace, model_key: str) -> list[str]:
             "pred-file": args.pred_file,
             "geo-opt-file": args.geo_opt_file,
             "checkpoint": args.checkpoint,
+            "head": args.head,
             "max-force": args.max_force,
             "max-steps": args.max_steps,
             "ase-optimizer": args.ase_optimizer,
@@ -277,6 +279,12 @@ def main(raw_args: Sequence[str] | None = None) -> int:
     if model_key is None:
         return 0
     validate_sharded_write_args(parser, args)
+    if (
+        CALCULATORS[model_key].requires_checkpoint
+        and not args.checkpoint
+        and (not args.merge_shards or args.write_yaml)
+    ):
+        parser.error(f"{model_key} requires --checkpoint")
 
     if args.print_cmd:
         command = CALCULATORS[model_key].uv_run_cmd(
@@ -378,6 +386,7 @@ def main(raw_args: Sequence[str] | None = None) -> int:
         device=args.device,
         dtype=args.dtype,
         checkpoint=args.checkpoint,
+        head=args.head,
     )
     shard = run_discovery_shard(
         calculator=calculator,

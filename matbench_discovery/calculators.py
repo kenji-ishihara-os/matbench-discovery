@@ -403,14 +403,18 @@ def resolve_device(model_key: str, device: str | None = None) -> str:
 
 
 def _mace(
-    default_model: str, head: str | None = None
-) -> Callable[[str, str, str | None], "Calculator"]:
+    default_model: str, default_head: str | None = None
+) -> Callable[[str, str, str | None, str | None], "Calculator"]:
     def make_calc(
-        device: str, dtype: str = "float64", checkpoint: str | None = None
+        device: str,
+        dtype: str = "float64",
+        checkpoint: str | None = None,
+        head: str | None = None,
     ) -> "Calculator":
         from mace.calculators import mace_mp
 
-        kwargs = {"head": head} if head else {}
+        selected_head = head or default_head
+        kwargs = {"head": selected_head} if selected_head else {}
         return mace_mp(
             model=checkpoint or default_model,
             device=device,
@@ -1028,6 +1032,7 @@ def load_calculator(
     device: str | None = None,
     dtype: str = "float64",
     checkpoint: str | None = None,
+    head: str | None = None,
 ) -> "Calculator":
     """Instantiate the ASE calculator for a registered model.
 
@@ -1038,6 +1043,7 @@ def load_calculator(
         dtype: Floating-point precision ('float64' or 'float32'). Passed to MACE,
             AlphaNet, and PET; other calculators keep their package defaults.
         checkpoint: Explicit local model artifact for factories that support one.
+        head: Optional named model head for multi-head MACE checkpoints.
 
     Returns:
         Calculator: The model's ASE calculator.
@@ -1055,4 +1061,8 @@ def load_calculator(
                 f"{model_key} does not support an explicit checkpoint override"
             )
         kwargs["checkpoint"] = checkpoint
+    if head is not None:
+        if "head" not in factory_params:
+            raise ValueError(f"{model_key} does not support a named model head")
+        kwargs["head"] = head
     return calc_spec.make_calc(device, **kwargs)
