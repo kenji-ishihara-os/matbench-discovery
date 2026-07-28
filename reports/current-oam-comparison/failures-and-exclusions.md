@@ -1,75 +1,58 @@
 # Failures, blockers, and exclusions
 
-This document records every material failure or exclusion encountered in the
-current MACE/OAM benchmark. A blocked or unavailable task is never replaced with
-zero, and no prediction or metric artifact was repaired by hand.
+blocked/unavailable を0や失敗スコアに置換していません。
 
 ## Active blockers
 
-| scope | status | exact blocker | consequence |
+| scope | status | blocker | consequence |
 |---|---|---|---|
-| MACE-MP-0 full | `planned_not_submitted` | `sbatch`, `sinfo`, `squeue`, and `sacct` are unavailable; account, partition, wall-time, memory, GPU, and array limits are unknown | eight fixed-commit scripts were generated, but no job was submitted |
-| MACE-MPA-0 full | `planned_not_submitted` | same scheduler/policy blocker | eight fixed-commit scripts were generated, but no job was submitted |
-| custom MACE | `blocked_missing_checkpoint_and_training_provenance` | no custom checkpoint/model directory was present; training energy convention, mixed-dataset alignment, and selected head are unknown | no custom load, contract, dry-run, subset, or full result |
-| eSEN-30M-OAM rerun | `current_runtime_blocked` | declared Hugging Face URL returned HTTP 401 without a configured token; current `fairchem-core==2.21.0` also removed `fairchem.core.OCPCalculator`, which the registered adapter imports | official artifacts were evaluated; checkpoint inference was not forced |
-| eqV2-M-OMat-sAlex-MP rerun | `current_runtime_blocked` | same checkpoint-access and fairchem API split as eSEN | official artifacts were evaluated; checkpoint inference was not forced |
-| EquFlashV2 / TECE rerun | `artifact_only` | not attempted after handling the three required priority candidates | official artifacts only; this is not a failed inference |
+| MACE-MP-0 full | `BLOCKED` | scheduler docs/commands、account、partition、QOS、time、memory、GPU、array、quota、pilot不明 | DAGのみ生成、submit 0 |
+| MACE-MPA-0 full | `BLOCKED` | 同上 | DAGのみ生成、submit 0 |
+| custom MACE | `blocked_missing_checkpoint_and_training_provenance` | checkpointとenergy alignment evidenceなし | load/dry/subset/fullなし |
+| eSEN-30M-OAM | `current_runtime_blocked` | official HF access 401、exact checkpoint format未取得 | loaderを推測せずartifact比較のみ |
+| eqV2-M-OMat-sAlex-MP | `current_runtime_blocked` | 同上 | loaderを推測せずartifact比較のみ |
+| EquFlashV2 / TECE rerun | `artifact_only` | actual rerunは今回の優先scope外 | official artifactのみ |
 
-Disk availability was checked: `/home` had about 1.5 TiB free. Storage was not the
-blocking gate.
+## MACE-MP Discovery 38 IDs
 
-## Artifact completeness exception
+- raw artifact: 256,925 / 256,963 canonical IDs
+- canonical absent: 38
+- unexpected IDs: 0
+- regression finite rows: 256,925
+- evaluator-imputed classification contribution: 2 FN / 36 TN
+- reason for absence: public artifactからは検証不能
+- manual CSV repair: なし
 
-The public MACE-MP Discovery CSV contains 256,925 of the 256,963 canonical IDs:
-38 IDs are absent and no unexpected IDs are present. The evaluator reindexes onto
-the canonical ID set and leaves those 38 predictions as `NaN`.
+「38件をモデルがunstableと予測した」とは表現しません。公式評価器が
+absent/NaNを分類時だけunstable側へ補完した結果です。
 
-- Saved-metric parity: `pass`.
-- Artifact completeness: `fail`.
-- Strict overall status: `fail`.
-- Classification metrics treat a missing prediction as predicting unstable. Of
-  these 38 rows, 2 are actually stable and count as false negatives; 36 are
-  actually unstable and count as true negatives.
-- MAE, RMSE, and R² exclude the missing rows and use the 256,925 finite
-  predictions.
-- The CSV was not edited, padded, or regenerated.
+## Geo-opt limitation
 
-MACE-MPA and all five selected OAM artifacts contain the complete canonical ID
-set. Their reported `missing_preds` values (4 for MACE-MPA and 2 for each selected
-OAM model) are evaluator-masked predictions, not absent material IDs, so their
-canonical-ID completeness gate passes.
-
-The four-structure dry-run/subset Discovery artifacts intentionally omit 256,959
-canonical IDs. Their metrics are marked `bounded_or_incomplete` and are excluded
-from full-model comparisons.
+Geo-opt analysis artifactはdeclared checksum/schema/finite metric validationを
+通過しますが、raw prediction IDsとanalysis eligibilityを検証できません。
+MACE-MP-0は `n_structures=249,254` であり、canonical completeness passとは
+扱いません。
 
 ## Preserved diagnostic failures
 
-| attempt | failure | resolution / disposition |
+| attempt | failure | disposition |
 |---|---|---|
-| unconstrained current MACE runtime | resolver selected Torch 2.13, whose CUDA build could not initialize with driver 560.35.05 | rebuilt with the cu126 backend; Torch 2.9.1+cu126 passed CPU and CUDA contracts |
-| MACE-MP subset v1 | configured MD system `bulkAu` was absent from the current DynaMat reference | added pre-execution system validation and used canonical `bulkAu_1500K_Kapil` in v2 |
-| MACE-MPA subset v1 | same stale MD system name | same fix; v2 completed |
-| EquiformerV3 runtime, first resolve | SciPy 1.17 removed the `sph_harm` API expected by the official source | pinned the official compatible SciPy 1.16.1 |
-| EquiformerV3 Discovery dry-run v1 | historical archival guard rejected execution | public checkpoint and isolated runtime were verified; runner now requires an explicit checkpoint and v2 passed |
-| test-generated `alignn.yml.lock` | empty lock file remained after the full test suite | moved outside the repository to `/home/k-ishihara/matbench/mbd-runs/test-generated-files-20260728/alignn.yml.lock` |
+| unconstrained MACE runtime | driver非互換のTorch CUDA build | cu126 runtimeへ固定 |
+| MACE subset v1 | stale MD system `bulkAu` | canonical `bulkAu_1500K_Kapil`へ修正 |
+| EquiformerV3 first runtime | SciPy 1.17でexpected API削除 | official-compatible SciPy 1.16.1 |
+| EquiformerV3 dry v1 | archival guard | explicit checkpoint + isolated runtimeで再実行 |
+| old bounded results | final source-state hashと不一致 | 5件すべて新ID・final sourceから再実行 |
 
-Failed v1 run directories were preserved for audit:
-
-```text
-/home/k-ishihara/matbench/mbd-runs/current-mace-mp-0-subset-20260728-v1
-/home/k-ishihara/matbench/mbd-runs/current-mace-mpa-0-subset-20260728-v1
-/home/k-ishihara/matbench/mbd-runs/current-equiformer-v3-oam-discovery-dry-run-20260728-v1
-```
+旧runは監査用に保持し、上書き・resumeしていません。
 
 ## Explicit exclusions
 
-- Historical dependency pins remain provenance and were not injected into the
-  current runtime.
-- Missing or non-finite predictions were not filtered with a repair script.
-- No WBM label was used to fit an energy offset.
-- No official model YAML was written.
-- No cross-task aggregate was invented because upstream defines none.
-- No full metric is inferred from dry-run/subset observations.
-- No scheduler account, partition, resource directive, or quota was guessed.
-- No push, PR, release, Figshare upload, or leaderboard submission occurred.
+- historical dependency pinのcurrent runtimeへの注入なし
+- WBM labelへのoffset fittingなし
+- prediction artifactの手修正なし
+- official model YAML writeなし
+- guessed scheduler/resource directiveなし
+- guessed fairchem loaderなし
+- full score extrapolationなし
+- push、PR、release、upload、leaderboard writeなし
+

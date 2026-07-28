@@ -1,6 +1,6 @@
 # Official artifacts under the current evaluator
 
-- Generated: `2026-07-28T09:58:55.041816+00:00`
+- Generated: `2026-07-28T10:19:15.238564+00:00`
 - Result source: `official_artifact_current_evaluator`
 - Protocol source: `model_yaml`
 - Saved-metric parity, declared-artifact integrity, raw-ID coverage, analysis-eligible coverage, and finite-metric coverage are reported separately.
