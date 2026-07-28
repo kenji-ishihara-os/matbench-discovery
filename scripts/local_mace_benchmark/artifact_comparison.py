@@ -91,7 +91,7 @@ def _metric_rows(report: dict[str, object]) -> list[dict[str, object]]:
 def _write_csv(path: Path, rows: list[dict[str, object]]) -> None:
     temporary = path.with_suffix(".csv.tmp")
     with temporary.open("w", encoding="utf-8", newline="") as file:
-        writer = csv.DictWriter(file, fieldnames=CSV_FIELDS)
+        writer = csv.DictWriter(file, fieldnames=CSV_FIELDS, lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
     temporary.replace(path)

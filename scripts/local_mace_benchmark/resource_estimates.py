@@ -174,7 +174,7 @@ def main(raw_args: list[str] | None = None) -> int:
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_suffix(".csv.tmp")
     with temporary.open("w", encoding="utf-8", newline="") as file:
-        writer = csv.DictWriter(file, fieldnames=FIELDS)
+        writer = csv.DictWriter(file, fieldnames=FIELDS, lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
     temporary.replace(output)
