@@ -74,27 +74,33 @@ def slurm_dag(config: BenchmarkConfig) -> dict[str, object]:
 
 
 def full_gate_template(config: BenchmarkConfig) -> dict[str, object]:
-    """Return a fail-closed full-execution authorization template."""
+    """Return a non-authorizing legacy notice.
+
+    A schema-v3 gate can only be generated after a manifest and exact DAG exist.
+    The supported path is ``benchmark --plan-only full`` in ``direct.py``.
+    """
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "logical_model_key": config.logical_model_key,
-        "all_dry_runs_passed": False,
-        "bounded_subsets_passed": False,
-        "representative_pilots_passed": False,
-        "checkpoint_provenance_verified": False,
-        "task_energy_gates_passed": all(
-            not config.failed_energy_gates(task) for task in config.enabled_tasks
-        ),
-        "resource_estimate_reviewed": False,
-        "storage_checked": False,
-        "scheduler_documentation_reviewed": False,
-        "scheduler_limits_known": False,
-        "array_dependency_and_retry_policy_reviewed": False,
+        "execution_backend": {"type": "slurm", "supported_here": False},
+        "required_identity_fields": [
+            "run_identity_hash",
+            "checkpoint_sha256",
+            "repository_commit",
+            "source_state_hash",
+            "base_environment_hash",
+            "model_runtime_profile_hash",
+            "protocol_hash",
+            "enabled_tasks",
+            "dag_sha256",
+            "pilot_report_sha256",
+            "resources_by_task",
+        ],
         "authorize_full_execution": False,
-        "status": "blocked",
+        "status": "legacy_unbound_template_not_authorizable",
         "note": (
-            "Do not set authorize_full_execution until account/partition/QOS/time/"
-            "memory/GPU/array/quota policy and representative pilots are reviewed."
+            "This file cannot authorize execution. Use the identity-bound direct "
+            "schema-v3 plan generated under run_dir/direct on this non-Slurm host."
         ),
     }
 

@@ -1,5 +1,10 @@
 # Local MACE checkpoint benchmark
 
+> Historical implementation note. On the `ama` host, use
+> `docs/local-mace-benchmark-current.md` and its scheduler-free direct/tmux
+> workflow. The Slurm examples below are retained only to explain older run
+> directories and must not be used on `ama`.
+
 This workflow evaluates a local MACE checkpoint through Matbench Discovery's shared
 runners without registering a fake model, editing prediction JSON by hand, or writing
 results into an official model YAML.

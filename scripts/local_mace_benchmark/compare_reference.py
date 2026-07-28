@@ -81,6 +81,18 @@ def _artifact_info(path: str | Path, reference: object) -> dict[str, object]:
                     f"Artifact MD5 mismatch for {artifact}: "
                     f"{actual_md5} != {expected_md5}"
                 )
+    declared_checks = [
+        bool(info.get(key))
+        for key in ("size_matches", "md5_matches")
+        if key in info
+    ]
+    info["integrity_status"] = (
+        "pass"
+        if declared_checks and all(declared_checks)
+        else "fail"
+        if declared_checks
+        else "not_verifiable"
+    )
     return info
 
 
@@ -156,23 +168,25 @@ def _strict_result(
     *,
     completeness_status: str,
     completeness_details: dict[str, object],
+    protocol_conformance: str = "pass",
     **values: object,
 ) -> dict[str, object]:
     """Keep saved-metric parity independent from artifact completeness."""
     if completeness_status not in COMPLETENESS_STATUSES:
         raise ValueError(f"Invalid completeness status: {completeness_status}")
     metric_parity = str(comparison["status"])
-    strict_overall = (
-        "fail"
-        if metric_parity == "fail" or completeness_status == "fail"
-        else completeness_status
+    if protocol_conformance not in COMPLETENESS_STATUSES:
+        raise ValueError(f"Invalid protocol conformance: {protocol_conformance}")
+    strict_overall = aggregate_completeness(
+        (metric_parity, completeness_status, protocol_conformance)
     )
     return {
         **comparison,
         **values,
         "status": strict_overall,
         "metric_parity": metric_parity,
-        "artifact_completeness": completeness_status,
+        "strict_evaluation_coverage": completeness_status,
+        "protocol_conformance": protocol_conformance,
         "strict_overall": strict_overall,
         "completeness_details": completeness_details,
     }
@@ -259,6 +273,8 @@ def _discovery(model: Model, *, atol: float) -> dict[str, object]:
     n_finite = int((~evaluator_missing_mask).sum())
     raw_prediction_values = pd.to_numeric(predictions, errors="coerce")
     raw_finite = bool(np.isfinite(raw_prediction_values.to_numpy()).all())
+    artifact = _artifact_info(path, yaml_block["pred_file"])
+    declared_integrity = str(artifact["integrity_status"])
     classification_policy = (
         "The official evaluator reindexes predictions to canonical IDs and maps "
         "absent/NaN predictions to the unstable class for classification only. "
@@ -266,7 +282,7 @@ def _discovery(model: Model, *, atol: float) -> dict[str, object]:
     )
     completeness = {
         "schema": "pass",
-        "declared_artifact_integrity": "pass",
+        "declared_artifact_integrity": declared_integrity,
         "raw_prediction_id_coverage": (
             "pass" if not missing_ids and not unexpected_ids else "fail"
         ),
@@ -293,10 +309,11 @@ def _discovery(model: Model, *, atol: float) -> dict[str, object]:
             and not unexpected_ids
             and raw_finite
             and n_finite == n_expected
+            and declared_integrity == "pass"
             else "fail"
         ),
         completeness_details=completeness,
-        artifact=_artifact_info(path, yaml_block["pred_file"]),
+        artifact=artifact,
         material_ids=len(predictions),
         coverage={
             "n_expected": n_expected,
@@ -394,12 +411,19 @@ def _geo_opt(model: Model, *, atol: float) -> dict[str, object]:
         if isinstance(value, float)
     )
     complete = len(artifacts) == expected_blocks and finite_values
+    declared_integrity = aggregate_completeness(
+        artifact["integrity_status"] for artifact in artifacts
+    )
     return _strict_result(
         comparison,
-        completeness_status="not_verifiable" if complete else "fail",
+        completeness_status=(
+            "not_verifiable"
+            if complete and declared_integrity == "pass"
+            else "fail"
+        ),
         completeness_details={
             "schema": "pass",
-            "declared_artifact_integrity": "pass" if complete else "fail",
+            "declared_artifact_integrity": declared_integrity,
             "raw_prediction_id_coverage": "not_verifiable",
             "analysis_eligible_coverage": "not_verifiable",
             "finite_metric_coverage": "pass" if finite_values else "fail",
@@ -449,19 +473,25 @@ def _kappa(model: Model, *, atol: float) -> dict[str, object]:
     expected = {key: yaml_block[key] for key in key_map}
     comparison = _compare_mapping(expected, actual, atol=atol)
     finite_values = all(value is None or math.isfinite(value) for value in raw.values())
+    artifact = _artifact_info(path, yaml_block["pred_file"])
+    declared_integrity = str(artifact["integrity_status"])
     return _strict_result(
         comparison,
-        completeness_status="pass" if exact_ids and finite_values else "fail",
+        completeness_status=(
+            "pass"
+            if exact_ids and finite_values and declared_integrity == "pass"
+            else "fail"
+        ),
         completeness_details={
             "schema": "pass",
-            "declared_artifact_integrity": "pass",
+            "declared_artifact_integrity": declared_integrity,
             "raw_prediction_id_coverage": "pass" if exact_ids else "fail",
             "analysis_eligible_coverage": "not_applicable",
             "finite_metric_coverage": "pass" if finite_values else "fail",
             "expected_ids": len(reference),
             "actual_ids": len(predictions),
         },
-        artifact=_artifact_info(path, yaml_block["pred_file"]),
+        artifact=artifact,
         material_ids=len(predictions),
         actual_metrics=actual,
     )
@@ -512,12 +542,16 @@ def _md(model: Model, *, atol: float) -> dict[str, object]:
     undefined_pressure_values = int(numeric[pressure_columns].isna().sum().sum())
     expected_n = int(expected.get("n_systems", -1))
     complete = len(frame) == expected_n and frame.index.is_unique and finite_values
+    artifact = _artifact_info(path, yaml_block["pred_file"])
+    declared_integrity = str(artifact["integrity_status"])
     return _strict_result(
         comparison,
-        completeness_status="pass" if complete else "fail",
+        completeness_status=(
+            "pass" if complete and declared_integrity == "pass" else "fail"
+        ),
         completeness_details={
             "schema": "pass",
-            "declared_artifact_integrity": "pass",
+            "declared_artifact_integrity": declared_integrity,
             "raw_prediction_id_coverage": (
                 "pass" if len(frame) == expected_n and frame.index.is_unique else "fail"
             ),
@@ -528,7 +562,7 @@ def _md(model: Model, *, atol: float) -> dict[str, object]:
             "unique_systems": bool(frame.index.is_unique),
             "protocol_defined_undefined_pressure_values": undefined_pressure_values,
         },
-        artifact=_artifact_info(path, yaml_block["pred_file"]),
+        artifact=artifact,
         systems=len(frame),
         actual_metrics=actual,
     )
@@ -579,18 +613,22 @@ def _diatomics(model: Model, *, atol: float) -> dict[str, object]:
         if isinstance(value, int | float)
     )
     complete = len(curves.homo_nuclear) > 0 and finite_values
+    artifact = _artifact_info(path, reference)
+    declared_integrity = str(artifact["integrity_status"])
     return _strict_result(
         comparison,
-        completeness_status="pass" if complete else "fail",
+        completeness_status=(
+            "pass" if complete and declared_integrity == "pass" else "fail"
+        ),
         completeness_details={
             "schema": "pass",
-            "declared_artifact_integrity": "pass",
+            "declared_artifact_integrity": declared_integrity,
             "raw_prediction_id_coverage": "not_verifiable",
             "analysis_eligible_coverage": "pass",
             "finite_metric_coverage": "pass" if finite_values else "fail",
             "homonuclear_curves": len(curves.homo_nuclear),
         },
-        artifact=_artifact_info(path, reference),
+        artifact=artifact,
         curves=len(curves.homo_nuclear),
         scored_elements=len(metrics),
         actual_metrics=actual,
@@ -659,7 +697,8 @@ def compare_reference(
             task_results[task] = {
                 "status": "fail",
                 "metric_parity": "fail",
-                "artifact_completeness": "fail",
+                "strict_evaluation_coverage": "fail",
+                "protocol_conformance": "fail",
                 "strict_overall": "fail",
                 "error": f"{type(exc).__name__}: {exc}",
                 "mismatches": [],
@@ -669,13 +708,14 @@ def compare_reference(
         if all(result["metric_parity"] == "pass" for result in task_results.values())
         else "fail"
     )
-    artifact_completeness = aggregate_completeness(
-        result["artifact_completeness"] for result in task_results.values()
+    strict_evaluation_coverage = aggregate_completeness(
+        result["strict_evaluation_coverage"] for result in task_results.values()
     )
-    strict_overall = (
-        "fail"
-        if metric_parity == "fail" or artifact_completeness == "fail"
-        else artifact_completeness
+    protocol_conformance = aggregate_completeness(
+        result["protocol_conformance"] for result in task_results.values()
+    )
+    strict_overall = aggregate_completeness(
+        (metric_parity, strict_evaluation_coverage, protocol_conformance)
     )
     return {
         "schema_version": 1,
@@ -684,7 +724,8 @@ def compare_reference(
         "model_key": model.key,
         "status": strict_overall,
         "metric_parity": metric_parity,
-        "artifact_completeness": artifact_completeness,
+        "strict_evaluation_coverage": strict_evaluation_coverage,
+        "protocol_conformance": protocol_conformance,
         "strict_overall": strict_overall,
         "result_source": "official_artifact_current_evaluator",
         "protocol_source": "model_yaml",

@@ -139,6 +139,14 @@ def main() -> int:
     parser.add_argument(
         "--merge-shards", action="store_true", help="Merge Slurm shards"
     )
+    parser.add_argument(
+        "--shard-index",
+        type=int,
+        help=(
+            "Zero-based element shard for direct/local executors. This is the "
+            "scheduler-independent equivalent of SLURM_ARRAY_TASK_ID."
+        ),
+    )
     args = parser.parse_args()
 
     model_key = resolve_cli_calculator(parser, args.model, list_models=args.list_models)
@@ -154,7 +162,16 @@ def main() -> int:
     if args.write_yaml and args.dry_run:
         parser.error("--write-yaml is incompatible with --dry-run")
     slurm_task_id = os.getenv("SLURM_ARRAY_TASK_ID")
-    if args.write_yaml and slurm_task_id and not args.merge_shards:
+    if slurm_task_id is not None and args.shard_index is not None:
+        parser.error("Use either --shard-index or SLURM_ARRAY_TASK_ID, not both")
+    shard_index = (
+        args.shard_index if args.shard_index is not None else int(slurm_task_id)
+        if slurm_task_id is not None
+        else None
+    )
+    if args.merge_shards and shard_index is not None:
+        parser.error("--merge-shards cannot be combined with a shard index")
+    if args.write_yaml and shard_index is not None and not args.merge_shards:
         parser.error("--write-yaml is only supported by the --merge-shards task")
 
     if args.print_cmd:
@@ -172,7 +189,7 @@ def main() -> int:
                 "head": args.head,
                 "device": args.device,
             },
-            ("dry-run", "merge-shards", "write-yaml"),
+            ("dry-run", "merge-shards", "write-yaml", "shard-index"),
         )
         print_dependency_command(
             CALCULATORS[args.model].uv_run_cmd("models/run_diatomics.py", *run_args)
@@ -191,13 +208,12 @@ def main() -> int:
     out_dir = args.out_dir or f"{module_dir}/{model_dir}"
 
     max_z = 3 if args.dry_run else args.max_z
-    if slurm_task_id and not args.merge_shards:
-        slurm_task_idx = int(slurm_task_id)
-        if not 0 <= slurm_task_idx < max_z:
+    if shard_index is not None and not args.merge_shards:
+        if not 0 <= shard_index < max_z:
             parser.error(
-                f"SLURM_ARRAY_TASK_ID must be in [0, {max_z - 1}] for {max_z=}"
+                f"shard index must be in [0, {max_z - 1}] for {max_z=}"
             )
-        z_values = [slurm_task_idx + 1]  # Slurm array indices are zero-based.
+        z_values = [shard_index + 1]
     else:
         z_values = range(1, max_z + 1)
     n_points = 10 if args.dry_run else args.n_points
@@ -289,7 +305,7 @@ def main() -> int:
             "run_time_sec": run_time_sec,
             **peak_memory_gb(),
         }
-        if slurm_task_id:
+        if shard_index is not None:
             json_path = f"{shard_dir}/Z{z_values[0]:03d}-diatomics.json.gz"
         else:
             json_path = f"{out_dir}/{artifact_filename(today, 'diatomics')}"

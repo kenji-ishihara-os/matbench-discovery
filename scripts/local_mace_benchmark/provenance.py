@@ -47,6 +47,61 @@ def sha256_file(path: str | Path) -> str:
     return digest.hexdigest()
 
 
+def _file_hashes(path: Path) -> dict[str, str]:
+    """Compute SHA-256 and MD5 in one mutation-checked pass."""
+    if not path.is_file() or path.stat().st_size == 0:
+        raise FileNotFoundError(f"File is missing, empty, or not regular: {path}")
+    before = path.stat()
+    sha256 = hashlib.sha256()
+    md5 = hashlib.md5()  # noqa: S324 - registry integrity, not cryptographic security
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(4 * 1024 * 1024), b""):
+            sha256.update(chunk)
+            md5.update(chunk)
+    after = path.stat()
+    before_identity = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
+    after_identity = (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)
+    if before_identity != after_identity:
+        raise RuntimeError(f"File changed while hashing: {path}")
+    return {"actual_sha256": sha256.hexdigest(), "actual_md5": md5.hexdigest()}
+
+
+def _cached_file_hashes(path: Path, cache_path: Path) -> dict[str, str]:
+    """Reuse hashes only when the complete filesystem identity is unchanged."""
+    stat = path.stat()
+    identity = {
+        "device": stat.st_dev,
+        "inode": stat.st_ino,
+        "size_bytes": stat.st_size,
+        "mtime_ns": stat.st_mtime_ns,
+    }
+    cache: dict[str, object] = {}
+    try:
+        loaded = json.loads(cache_path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            cache = loaded
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        pass
+    key = str(path)
+    cached = cache.get(key)
+    if isinstance(cached, dict) and cached.get("identity") == identity:
+        hashes = cached.get("hashes")
+        if (
+            isinstance(hashes, dict)
+            and isinstance(hashes.get("actual_sha256"), str)
+            and isinstance(hashes.get("actual_md5"), str)
+        ):
+            return {
+                "actual_sha256": hashes["actual_sha256"],
+                "actual_md5": hashes["actual_md5"],
+            }
+    hashes = _file_hashes(path)
+    cache[key] = {"identity": identity, "hashes": hashes}
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_json(str(cache_path), cache)
+    return hashes
+
+
 def _git(repo_root: Path, *args: str) -> str:
     git_executable = shutil.which("git")
     if git_executable is None:
@@ -134,10 +189,11 @@ def installed_versions() -> dict[str, str | None]:
 
 
 def dataset_inventory(repo_root: str | Path) -> dict[str, dict[str, object]]:
-    """Record canonical dataset paths and registry hashes without downloading."""
+    """Bind canonical datasets to actual bytes and expected registry MD5 values."""
     from matbench_discovery.enums import DataFiles
 
     root = Path(repo_root).resolve()
+    cache_path = root / "tmp/local-mace-dataset-hash-cache.json"
     data_files = {
         "discovery_wbm_summary": DataFiles.wbm_summary,
         "discovery_wbm_structures": DataFiles.wbm_initial_atoms,
@@ -151,18 +207,39 @@ def dataset_inventory(repo_root: str | Path) -> dict[str, dict[str, object]]:
         candidates = (root / relative, root / "data" / relative)
         existing = next((path for path in candidates if path.is_file()), None)
         expected_md5 = data_file.yaml[data_file.name].get("md5")
+        hashes = _cached_file_hashes(existing, cache_path) if existing else {}
+        actual_md5 = hashes.get("actual_md5")
         inventory[label] = {
             "path": str(existing or candidates[-1]),
             "exists": existing is not None,
             "size_bytes": existing.stat().st_size if existing else None,
+            "expected_registry_md5": expected_md5,
             "registry_md5": expected_md5,
+            **hashes,
+            "hash_verified": bool(
+                existing
+                and isinstance(expected_md5, str)
+                and actual_md5 == expected_md5
+            ),
         }
     diatomic_path = root / "site/src/lib/diatomics-dft.json.gz"
+    expected_diatomic_md5 = "0998ff21658f9c99d270a885d4be1b47"
+    diatomic_hashes = (
+        _cached_file_hashes(diatomic_path, cache_path)
+        if diatomic_path.is_file()
+        else {}
+    )
     inventory["diatomics_reference"] = {
         "path": str(diatomic_path),
         "exists": diatomic_path.is_file(),
         "size_bytes": diatomic_path.stat().st_size if diatomic_path.is_file() else None,
-        "registry_md5": "0998ff21658f9c99d270a885d4be1b47",
+        "expected_registry_md5": expected_diatomic_md5,
+        "registry_md5": expected_diatomic_md5,
+        **diatomic_hashes,
+        "hash_verified": bool(
+            diatomic_path.is_file()
+            and diatomic_hashes.get("actual_md5") == expected_diatomic_md5
+        ),
     }
     return inventory
 
@@ -187,12 +264,15 @@ def run_command(
     repo_root: str | Path,
     run_dir: str | Path,
     sequence: int,
+    attempt: int = 1,
+    extra_environment: Mapping[str, str] | None = None,
+    append_record: bool = True,
 ) -> dict[str, object]:
     """Run one command with separate stdout/stderr logs and return provenance."""
     resolved_run_dir = Path(run_dir).resolve()
     log_dir = resolved_run_dir / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
-    stem = f"{sequence:03d}-{command.task}-{command.phase}"
+    stem = f"{sequence:03d}-{command.task}-{command.phase}-attempt-{attempt:02d}"
     stdout_path = log_dir / f"{stem}.stdout.log"
     stderr_path = log_dir / f"{stem}.stderr.log"
     started_at = utc_now()
@@ -207,6 +287,11 @@ def run_command(
             stderr=stderr,
             check=False,
             text=True,
+            env=(
+                os.environ | dict(extra_environment)
+                if extra_environment is not None
+                else None
+            ),
         )
     ended_at = utc_now()
     record: dict[str, object] = {
@@ -217,8 +302,11 @@ def run_command(
         "started_at": started_at,
         "ended_at": ended_at,
         "return_code": result.returncode,
+        "attempt": attempt,
+        "execution_environment": dict(extra_environment or {}),
         "stdout": str(stdout_path),
         "stderr": str(stderr_path),
     }
-    append_command_record(resolved_run_dir / "commands.log", record)
+    if append_record:
+        append_command_record(resolved_run_dir / "commands.log", record)
     return record

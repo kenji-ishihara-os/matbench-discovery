@@ -12,6 +12,10 @@ import pandas as pd
 from matbench_discovery.energy import mp_elemental_ref_energies
 from matbench_discovery.enums import DataFiles, Model
 from matbench_discovery.phonons.pipeline import atomic_write_json
+from scripts.local_mace_benchmark.gate_validation import (
+    contamination_audit_schema,
+    energy_gate_evidence_schema,
+)
 from scripts.local_mace_benchmark.provenance import sha256_file, utc_now
 from scripts.local_mace_benchmark.runtime import canonical_hash
 
@@ -193,14 +197,20 @@ def build_energy_audit(
         key: float(value) for key, value in sorted(mp_elemental_ref_energies.items())
     }
     custom_contract: dict[str, object] = {
-        "schema_version": 1,
+        "schema_version": 2,
         "status": "blocked_missing_checkpoint_and_training_provenance",
         "required_provenance": CUSTOM_PROVENANCE_REQUIREMENTS,
         "task_specific_gates": CUSTOM_TASK_GATES,
+        "energy_gate_evidence_schema": energy_gate_evidence_schema(),
+        "contamination_audit_schema": contamination_audit_schema(),
+        "benchmark_independence_gate": "PASS_BENCHMARK_INDEPENDENCE",
+        "metric_family_partial_results": False,
         "gate_policy": (
-            "A task or metric family is publishable only when every named gate is "
-            "backed by independent evidence. Discovery requires "
-            "PASS_MP_FORMATION_ENERGY."
+            "The wrapper may run diagnostics without a scientific gate. Full/score "
+            "results are all-or-nothing: every task gate plus "
+            "PASS_BENCHMARK_INDEPENDENCE must be bound to hash-verified evidence. "
+            "Discovery requires PASS_MP_FORMATION_ENERGY; diatomics requires both "
+            "relative and absolute energy gates."
         ),
         "prohibited": [
             "fit an offset on WBM labels",

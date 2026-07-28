@@ -8,6 +8,7 @@ build
 __pycache__
 .cache
 .svelte-kit
+tmp/local-mace-dataset-hash-cache.json
 
 # datasets
 *.json.gz

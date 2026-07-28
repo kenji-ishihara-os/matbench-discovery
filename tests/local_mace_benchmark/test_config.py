@@ -145,5 +145,5 @@ def test_task_specific_energy_gate_blocks_unvalidated_discovery(
         "pass_mp_formation_energy = false",
     )
     config_path.write_text(text, encoding="utf-8")
-    with pytest.raises(ConfigError, match=r"discovery=.*pass_mp_formation_energy"):
+    with pytest.raises(ConfigError, match=r"discovery=.*PASS_MP_FORMATION_ENERGY"):
         require_task_energy_gates(load_benchmark_config(model_dir))

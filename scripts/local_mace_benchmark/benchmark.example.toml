@@ -19,20 +19,20 @@ dependencies = [
 output_root = "../mbd-runs"
 
 [provenance]
-training_commit = "replace-with-training-commit"
-training_code_sha256 = "replace-with-code-snapshot-sha256"
+training_code_sha256_or_commit = "replace-with-code-snapshot-sha256-or-commit"
 training_config_sha256 = "replace-with-training-config-sha256"
-training_data_sha256 = "replace-with-training-data-manifest-sha256"
+training_data_manifest_sha256 = "replace-with-training-data-manifest-sha256"
 model_config_sha256 = "replace-with-model-config-sha256"
-dataset_dft_metadata = "functional, pseudopotential, correction and unit metadata"
+per_dataset_dft_metadata = "functional, pseudopotential, correction and unit metadata"
 energy_output_meaning = "absolute total energy in eV"
-energy_alignment_equation = "replace-with-explicit-mixed-dataset-alignment-equation"
-energy_alignment_references = ["replace-with-reference-or-audit"]
+mixed_dataset_alignment_equation = "replace-with-explicit-alignment-equation"
+mixed_dataset_alignment_references = ["replace-with-reference-or-audit"]
 element_coverage = ["replace-with-supported-elements"]
 zbl_policy = "replace-with-enabled/disabled and parameters"
-head_e0_scale_shift = "replace-with-selected-head, E0s, scale and shift"
-units_and_stress = "eV, eV/angstrom, eV/angstrom^3; ASE Voigt order/sign"
-mp2020_compatibility = "replace-with-independent validation evidence"
+heads = "replace-with-available-and-selected-head"
+e0_scale_shift = "replace-with-per-head-E0s-scale-and-shift"
+units_and_stress_convention = "eV, eV/angstrom, eV/angstrom^3; ASE order/sign"
+mp2020_compatibility_metadata = "replace-with-independent validation evidence"
 independent_validation = "replace-with-held-out/non-WBM validation evidence"
 
 # Leave gates false until the evidence above has been independently checked.
@@ -42,6 +42,45 @@ pass_force_stress = false
 pass_relative_energy = false
 pass_absolute_total_energy = false
 pass_mp_formation_energy = false
+
+# Every pass record must point to a schema-v1 JSON evidence file. The validator
+# verifies its hash, the checkpoint hash, all provenance artifact hashes, and an
+# independent validation result. The all-zero hashes intentionally keep this example
+# blocked until real evidence files have been prepared.
+[gate_evidence.PASS_FORCE_STRESS]
+status = "blocked"
+evidence_file = "provenance/pass-force-stress.json"
+evidence_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+validator = "scripts.local_mace_benchmark.gate_validation:v1"
+validated_at = "1970-01-01T00:00:00+00:00"
+
+[gate_evidence.PASS_RELATIVE_ENERGY]
+status = "blocked"
+evidence_file = "provenance/pass-relative-energy.json"
+evidence_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+validator = "scripts.local_mace_benchmark.gate_validation:v1"
+validated_at = "1970-01-01T00:00:00+00:00"
+
+[gate_evidence.PASS_ABSOLUTE_TOTAL_ENERGY]
+status = "blocked"
+evidence_file = "provenance/pass-absolute-total-energy.json"
+evidence_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+validator = "scripts.local_mace_benchmark.gate_validation:v1"
+validated_at = "1970-01-01T00:00:00+00:00"
+
+[gate_evidence.PASS_MP_FORMATION_ENERGY]
+status = "blocked"
+evidence_file = "provenance/pass-mp-formation-energy.json"
+evidence_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+validator = "scripts.local_mace_benchmark.gate_validation:v1"
+validated_at = "1970-01-01T00:00:00+00:00"
+
+[contamination_audit]
+status = "blocked"
+evidence_file = "provenance/benchmark-independence.json"
+evidence_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+validator = "scripts.local_mace_benchmark.gate_validation:v1"
+validated_at = "1970-01-01T00:00:00+00:00"
 
 [tasks.discovery]
 n_shards = 32

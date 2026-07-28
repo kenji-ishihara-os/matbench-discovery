@@ -59,7 +59,7 @@ head = "the-training-head-name"
 Omitting `head` is valid only when the checkpoint has one unambiguous/default head.
 The calculator contract records available MACE head metadata.
 
-## One-command custom run
+## Custom diagnostic run
 
 After placing the real checkpoint and `benchmark.toml`:
 
@@ -74,9 +74,10 @@ Alternatively, `CUSTOM_CHECKPOINT=/absolute/path/to/checkpoint.model` overrides 
 checkpoint named by the config. Both paths containing spaces are passed as argv,
 not interpolated shell strings.
 
-## Execution gates
+## Validation and scientific gates
 
-Validate without inference:
+Validate the configuration and inspect gate status without inference. Missing
+scientific evidence is reported but does not block configuration validation:
 
 ```bash
 "$MBD_CURRENT_RUNTIME_PYTHON" -m scripts.local_mace_benchmark.benchmark \
@@ -104,21 +105,91 @@ Run the deterministic bounded subset:
   --model-dir /path/to/model-dir subset
 ```
 
-`full` has two independent locks:
+Dry-run and subset outputs are always diagnostic-only. Full/scored scientific
+results require hash-bound records for all applicable metric families:
 
-1. `--confirm-expensive-run`; and
-2. a schema-1 `--full-gate-file` whose dry-run, subset, resource, storage,
-   scheduler-limit, and explicit-authorization fields are all `true`.
+- `PASS_FORCE_STRESS`
+- `PASS_RELATIVE_ENERGY`
+- `PASS_ABSOLUTE_TOTAL_ENERGY`
+- `PASS_MP_FORMATION_ENERGY`
+- `PASS_BENCHMARK_INDEPENDENCE`
 
-Generating scripts with `--slurm-only` does not submit them and does not require a
-passing execution gate. Direct full execution does. Never guess account, partition,
-wall time, memory, GPU, or array limits.
+The last audit covers WBM ID/structure/label overlap, PhononDB-103, DynaMat,
+diatomic references, and train/validation/test derivation history. Legacy
+`[energy_gates]` booleans are retained only as migration metadata; changing them to
+`true` cannot pass a gate. Each `[gate_evidence.*]` record must identify an actual
+JSON evidence file, its SHA-256, validator version, and validation timestamp. The
+validator re-hashes the checkpoint and every model/training/data/code provenance
+file.
+
+This wrapper uses an all-or-nothing full-task publication policy. In particular,
+diatomics requires both relative- and absolute-energy evidence, and MD requires both
+force/stress and absolute-energy evidence. There are no partially publishable full
+task results.
+
+## Direct full execution on ama (no Slurm)
+
+Create an exact two-GPU plan first:
+
+```bash
+"$MBD_CURRENT_RUNTIME_PYTHON" -m scripts.local_mace_benchmark.benchmark \
+  --model-dir /path/to/model-dir \
+  --run-id <new-full-run-id> \
+  --gpu-indices 0,1 \
+  --direct-workers 2 \
+  --retry-limit 1 \
+  --confirm-expensive-run \
+  --plan-only \
+  full
+```
+
+This writes `direct/direct-dag.json` and a fail-closed
+`direct/full-gate-template.json`. The schema-v3 gate is bound to the exact run
+identity, checkpoint, Git/source state, resolved environment, protocol, enabled
+tasks, every runner-script hash, shard range/count, retry policy, direct GPU
+settings, pilot report, and per-task resource estimates.
+
+After an all-task subset pilot, create its identity-bound report:
+
+```bash
+"$MBD_CURRENT_RUNTIME_PYTHON" -m scripts.local_mace_benchmark.direct \
+  --pilot-run-dir /home/k-ishihara/matbench/mbd-runs/<subset-run-id> \
+  --full-run-dir /home/k-ishihara/matbench/mbd-runs/<new-full-run-id> \
+  --output /home/k-ishihara/matbench/mbd-runs/<new-full-run-id>/direct/pilot.json
+```
+
+Populate a copy of the gate template with the pilot path/hash, concrete
+`resources_by_task`, approver, current approval/expiry timestamps, and
+`authorize_full_execution=true`. A boolean alone cannot authorize execution.
+Launch the long-running parent inside `tmux` so SSH disconnection does not stop it:
+
+```bash
+tmux new-session -d -s <short-session-name> \
+  "$MBD_CURRENT_RUNTIME_PYTHON" -m scripts.local_mace_benchmark.benchmark \
+  --model-dir /path/to/model-dir \
+  --run-dir /home/k-ishihara/matbench/mbd-runs/<new-full-run-id> \
+  --gpu-indices 0,1 \
+  --direct-workers 2 \
+  --retry-limit 1 \
+  --confirm-expensive-run \
+  --full-gate-file /path/to/authorized-schema-v3-gate.json \
+  --resume \
+  full
+```
+
+The parent dynamically assigns Discovery, κ, 17 MD-system, and 92 diatomic-element
+shards across the selected GPUs. It retries a failed shard within the bound limit,
+then runs each strict merge and the final report only after all expected shards pass.
+No `sbatch`, `squeue`, or other Slurm command is used.
 
 ## Resume identity
 
 Every run stores `manifest.json`, `effective-config.json`, the checkpoint SHA-256,
-the fixed Git commit, a benchmark-source state hash, resolved environment hash,
-runtime/profile hash, controlled protocol, and command records. Resume fails if
+the fixed Git commit, a benchmark-source state hash, actual SHA-256/MD5 for every
+dataset, registry-MD5 comparison, resolved environment hash, runtime/profile hash,
+controlled protocol, and command records. A single canonical `run_identity_hash` is
+created in the manifest at run start; CSV/provenance reports reuse that value.
+Resume fails if
 any checkpoint, source, runtime, protocol, mode, or effective config identity
 changes.
 
@@ -142,7 +213,7 @@ Large outputs stay outside Git:
 ├── effective-config.toml
 ├── runtime/
 ├── logs/
-├── slurm/
+├── direct/
 ├── discovery/
 ├── geo-opt/
 ├── kappa/
@@ -180,14 +251,18 @@ reports/current-oam-comparison/energy-reference-audit.{md,json}
 Bounded results are marked `bounded` and are never presented as full metrics.
 Unavailable OAM tasks remain unavailable rather than being filled with zero.
 
-For artifact validation, saved-metric parity and artifact completeness are separate:
+For artifact validation, saved-metric parity, strict evaluation coverage, and
+protocol conformance are separate:
 
 ```json
 {
   "metric_parity": "pass|fail",
-  "artifact_completeness": "pass|fail",
+  "strict_evaluation_coverage": "pass|fail|not_verifiable",
+  "protocol_conformance": "pass|fail|not_verifiable",
   "strict_overall": "pass|fail"
 }
 ```
 
-`strict_overall` passes only when both independent gates pass.
+`declared_artifact_integrity`, raw-ID coverage, analysis-eligible coverage, and
+finite-metric coverage remain individually visible. `strict_overall` passes only
+when metric parity, strict evaluation coverage, and protocol conformance pass.

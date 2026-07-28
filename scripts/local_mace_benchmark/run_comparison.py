@@ -11,6 +11,7 @@ from typing import Final
 
 from matbench_discovery.enums import Model
 from matbench_discovery.phonons.pipeline import atomic_write_json
+from scripts.local_mace_benchmark.identity import manifest_run_identity_hash
 from scripts.local_mace_benchmark.provenance import sha256_file, utc_now
 from scripts.local_mace_benchmark.runtime import canonical_hash
 
@@ -44,6 +45,10 @@ FIELDS: Final = (
     "n_finite",
     "coverage_fraction",
     "selected_ids",
+    "selected_atomic_numbers",
+    "selected_formulas",
+    "n_curves",
+    "n_points",
     "valid_for_ranking",
     "metric_validity",
     "md_seed",
@@ -154,16 +159,7 @@ def _run_rows(model_key: str, run_dir: Path) -> tuple[list[dict[str, object]], s
     repository = manifest.get("repository")
     repository = repository if isinstance(repository, Mapping) else {}
     source_state_hash = repository.get("source_state_hash")
-    run_identity_hash = canonical_hash(
-        {
-            "repository_commit": repository.get("commit"),
-            "source_state_hash": source_state_hash,
-            "checkpoint_sha256": checkpoint.get("sha256"),
-            "configuration": configuration,
-            "runtime_profile_hash": runtime.get("runtime_profile_hash"),
-            "mode": manifest.get("mode"),
-        }
-    )
+    run_identity_hash = manifest_run_identity_hash(manifest)
     tasks = summary.get("tasks")
     if not isinstance(tasks, Mapping):
         raise TypeError("summary.tasks must be a mapping")
@@ -177,7 +173,11 @@ def _run_rows(model_key: str, run_dir: Path) -> tuple[list[dict[str, object]], s
             "n_expected", coverage.get("expected_ids", coverage.get("expected_systems"))
         )
         n_present = coverage.get(
-            "n_present", coverage.get("actual_ids", coverage.get("actual_systems"))
+            "n_present",
+            coverage.get(
+                "actual_ids",
+                coverage.get("actual_systems", coverage.get("n_curves")),
+            ),
         )
         n_finite = coverage.get("n_finite", n_present)
         coverage_fraction = (
@@ -190,6 +190,8 @@ def _run_rows(model_key: str, run_dir: Path) -> tuple[list[dict[str, object]], s
         selected_ids = coverage.get(
             "selected_ids", coverage.get("system_names", [])
         )
+        selected_atomic_numbers = coverage.get("selected_atomic_numbers", [])
+        selected_formulas = coverage.get("selected_formulas", [])
         values = _metric_values(task, raw_result, mode=manifest.get("mode"))
         tasks_config = configuration.get("tasks")
         md_config = (
@@ -243,9 +245,21 @@ def _run_rows(model_key: str, run_dir: Path) -> tuple[list[dict[str, object]], s
                         ensure_ascii=False,
                         separators=(",", ":"),
                     ),
+                    "selected_atomic_numbers": json.dumps(
+                        selected_atomic_numbers,
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    ),
+                    "selected_formulas": json.dumps(
+                        selected_formulas,
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    ),
+                    "n_curves": coverage.get("n_curves"),
+                    "n_points": coverage.get("n_points"),
                     "valid_for_ranking": valid_for_ranking,
                     "metric_validity": metric_validity,
-                    "md_seed": md_seed,
+                    "md_seed": md_seed if task == "md" else None,
                 }
             )
     return rows, protocol_hash

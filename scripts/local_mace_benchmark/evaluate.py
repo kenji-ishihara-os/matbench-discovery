@@ -196,6 +196,7 @@ def evaluate_kappa(task_dir: Path, *, full_coverage: bool) -> dict[str, object]:
             "expected_ids": len(reference),
             "actual_ids": len(predictions),
             "exact_id_set": exact_ids,
+            "selected_ids": list(map(str, predictions.index)),
         },
         "artifact": _artifact(path),
         "metrics": metrics,
@@ -252,11 +253,28 @@ def evaluate_diatomics(
     per_element = drop_metric_exclusions(profile_model_key, per_element)
     metrics = diatomics.summarize_diatomic_metrics(per_element)
     n_curves = len(curves.homo_nuclear)
+    selected_formulas = sorted(map(str, curves.homo_nuclear))
+    from ase.data import atomic_numbers
+
+    selected_atomic_numbers = sorted(
+        {
+            atomic_numbers[formula.split("-", maxsplit=1)[0]]
+            for formula in selected_formulas
+        }
+    )
+    distances = raw.get("distances")
+    n_points = len(distances) if isinstance(distances, list) else None
     return {
         "status": "complete" if full_coverage else "bounded_or_incomplete",
         "coverage": {
             "raw_homonuclear_curves": n_curves,
             "scored_elements": len(per_element),
+            "n_expected": 92 if full_coverage else None,
+            "n_present": n_curves,
+            "n_curves": n_curves,
+            "n_points": n_points,
+            "selected_atomic_numbers": selected_atomic_numbers,
+            "selected_formulas": selected_formulas,
         },
         "artifact": _artifact(path),
         "metrics": metrics,
@@ -360,6 +378,32 @@ def evaluate_run(
         "profile_model_key": profile_model_key,
         "aggregate_status": "not_defined_by_upstream",
         "tasks": tasks,
+    }
+    manifest_path = resolved_run_dir / "manifest.json"
+    scientific_gate_report: object = None
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if isinstance(manifest, dict):
+            scientific_gate_report = manifest.get("scientific_gate_report")
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        pass
+    families = (
+        scientific_gate_report.get("metric_family_gate_requirements")
+        if isinstance(scientific_gate_report, dict)
+        else {}
+    )
+    summary["metric_publication_policy"] = {
+        "mode": (
+            "evidence_bound_all_or_nothing"
+            if mode == "full"
+            else "diagnostic_only"
+        ),
+        "partial_metric_family_results": False,
+        "metric_families": families if mode == "full" else {
+            key: {**value, "publishable": False}
+            for key, value in families.items()
+            if isinstance(value, dict)
+        },
     }
     atomic_write_json(str(resolved_run_dir / "summary.json"), summary)
     markdown_path = resolved_run_dir / "summary.md"

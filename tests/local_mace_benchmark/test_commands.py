@@ -7,6 +7,7 @@ from pathlib import Path
 
 from scripts.local_mace_benchmark.commands import build_commands
 from scripts.local_mace_benchmark.config import load_benchmark_config
+from scripts.local_mace_benchmark.direct import DIATOMIC_MAX_Z, expand_full_commands
 from scripts.local_mace_benchmark.slurm import (
     full_gate_template,
     render_slurm_scripts,
@@ -62,6 +63,22 @@ def test_full_commands_preserve_original_shard_counts(model_dir: Path) -> None:
     assert all("--dry-run" not in command.argv for command in commands)
 
 
+def test_direct_full_expands_md_and_diatomics_without_slurm(model_dir: Path) -> None:
+    config = load_benchmark_config(model_dir)
+    commands = expand_full_commands(
+        build_commands(config, "full", model_dir.parent / "full"),
+        md_systems=("system-a", "system-b"),
+    )
+    md = [command for command in commands if command.task == "md"]
+    diatomics = [command for command in commands if command.task == "diatomics"]
+    assert len(md) == 2
+    assert all("--systems" in command.argv for command in md)
+    assert len(diatomics) == DIATOMIC_MAX_Z + 1
+    shards = [command for command in diatomics if command.phase != "merge"]
+    assert all("--shard-index" in command.argv for command in shards)
+    assert "--merge-shards" in diatomics[-1].argv
+
+
 def test_slurm_generation_never_submits_or_writes_yaml(model_dir: Path) -> None:
     config = load_benchmark_config(model_dir)
     scripts = render_slurm_scripts(
@@ -98,5 +115,6 @@ def test_slurm_generation_never_submits_or_writes_yaml(model_dir: Path) -> None:
     assert dag["submission_authorized"] is False
     assert all(edge["dependency"] == "afterok" for edge in dag["edges"])
     gate = full_gate_template(config)
-    assert gate["schema_version"] == 2
+    assert gate["schema_version"] == 3
+    assert gate["status"] == "legacy_unbound_template_not_authorizable"
     assert gate["authorize_full_execution"] is False

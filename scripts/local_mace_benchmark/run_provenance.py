@@ -9,6 +9,10 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from matbench_discovery.phonons.pipeline import atomic_write_json
+from scripts.local_mace_benchmark.identity import (
+    DATASET_IDENTITY_FIELDS,
+    manifest_run_identity_hash,
+)
 from scripts.local_mace_benchmark.provenance import utc_now
 from scripts.local_mace_benchmark.runtime import canonical_hash
 
@@ -36,7 +40,7 @@ def _tracked_files(run_dir: Path) -> list[Path]:
         "commands.log",
     )
     paths = [run_dir / name for name in explicit if (run_dir / name).is_file()]
-    for directory in ("runtime", "slurm", "logs"):
+    for directory in ("runtime", "direct", "slurm", "logs"):
         root = run_dir / directory
         if root.is_dir():
             paths.extend(path for path in root.rglob("*") if path.is_file())
@@ -81,23 +85,13 @@ def build_run_provenance(run_dir: str | Path) -> dict[str, object]:
         dataset_identity = {
             str(key): {
                 field: value.get(field)
-                for field in ("path", "exists", "size_bytes", "registry_md5")
+                for field in DATASET_IDENTITY_FIELDS
             }
             for key, value in datasets.items()
             if isinstance(value, Mapping)
         }
     tasks = configuration.get("tasks")
     md = tasks.get("md") if isinstance(tasks, Mapping) else None
-    identity_payload = {
-        "run_id": manifest.get("run_id"),
-        "mode": manifest.get("mode"),
-        "repository_commit": repository.get("commit"),
-        "source_state_hash": repository.get("source_state_hash"),
-        "checkpoint_sha256": checkpoint.get("sha256"),
-        "effective_configuration": configuration,
-        "model_runtime_profile_hash": runtime.get("runtime_profile_hash"),
-        "dataset_identity": dataset_identity,
-    }
     return {
         "schema_version": 1,
         "generated_at": utc_now(),
@@ -114,11 +108,11 @@ def build_run_provenance(run_dir: str | Path) -> dict[str, object]:
         "hash_hierarchy": {
             "base_environment_hash": runtime.get("resolved_environment_hash"),
             "model_runtime_profile_hash": runtime.get("runtime_profile_hash"),
-            "run_identity_hash": canonical_hash(identity_payload),
+            "run_identity_hash": manifest_run_identity_hash(manifest),
         },
         "dataset_identity": dataset_identity,
-        "md_seed": md.get("seed") if isinstance(md, Mapping) else None,
-        "summary_status": summary.get("status"),
+        "run_md_seed": md.get("seed") if isinstance(md, Mapping) else None,
+        "summary_status": summary.get("aggregate_status"),
         "files": files,
         "file_manifest_hash": canonical_hash(files),
         "large_prediction_artifacts_included": False,

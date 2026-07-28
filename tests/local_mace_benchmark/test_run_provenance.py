@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+from scripts.local_mace_benchmark.identity import attach_run_identity
 from scripts.local_mace_benchmark.run_provenance import build_run_provenance
 
 if TYPE_CHECKING:
@@ -34,10 +35,15 @@ def test_run_provenance_separates_hash_hierarchy(tmp_path: Path) -> None:
                 "path": "/data/test",
                 "exists": True,
                 "size_bytes": 3,
-                "registry_md5": "d" * 32,
+                "expected_registry_md5": "d" * 32,
+                "actual_md5": "d" * 32,
+                "actual_sha256": "x" * 64,
+                "hash_verified": True,
             }
         },
+        "tasks": {"md": {"status": "completed", "commands": []}},
     }
+    attach_run_identity(manifest)
     (tmp_path / "manifest.json").write_text(
         json.dumps(manifest), encoding="utf-8"
     )
@@ -46,4 +52,4 @@ def test_run_provenance_separates_hash_hierarchy(tmp_path: Path) -> None:
     assert hashes["base_environment_hash"] == "e" * 64
     assert hashes["model_runtime_profile_hash"] == "r" * 64
     assert len(hashes["run_identity_hash"]) == 64
-    assert report["md_seed"] == 7
+    assert report["run_md_seed"] == 7

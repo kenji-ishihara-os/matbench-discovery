@@ -30,7 +30,8 @@ CSV_FIELDS: Final = (
     "result_source",
     "protocol_source",
     "metric_parity",
-    "artifact_completeness",
+    "strict_evaluation_coverage",
+    "protocol_conformance",
     "strict_overall",
     "declared_artifact_integrity",
     "raw_prediction_id_coverage",
@@ -101,7 +102,10 @@ def _metric_rows(report: dict[str, object]) -> list[dict[str, object]]:
                     "result_source": RESULT_SOURCE,
                     "protocol_source": PROTOCOL_SOURCE,
                     "metric_parity": raw_result["metric_parity"],
-                    "artifact_completeness": raw_result["artifact_completeness"],
+                    "strict_evaluation_coverage": raw_result[
+                        "strict_evaluation_coverage"
+                    ],
+                    "protocol_conformance": raw_result["protocol_conformance"],
                     "strict_overall": raw_result["strict_overall"],
                     "declared_artifact_integrity": details.get(
                         "declared_artifact_integrity"
@@ -165,7 +169,10 @@ def _render_markdown(validation: dict[str, object]) -> str:
             "raw prediction and eligibility coverage remain unverifiable."
         ),
         "",
-        "| model | task | metric parity | completeness | strict | notes |",
+        (
+            "| model | task | metric parity | strict evaluation coverage | "
+            "strict | notes |"
+        ),
         "|---|---|---:|---:|---:|---|",
     ]
     for model_key, report in reports.items():
@@ -193,7 +200,8 @@ def _render_markdown(validation: dict[str, object]) -> str:
                 note = str(error).replace("|", "\\|")
             lines.append(
                 f"| `{model_key}` | {task} | {result['metric_parity']} | "
-                f"{result['artifact_completeness']} | {result['strict_overall']} | "
+                f"{result['strict_evaluation_coverage']} | "
+                f"{result['strict_overall']} | "
                 f"{note} |"
             )
             coverage = result.get("coverage")
@@ -272,15 +280,19 @@ def build_artifact_comparison(
             if all(report["metric_parity"] == "pass" for report in reports.values())
             else "fail"
         ),
-        "artifact_completeness": aggregate_completeness(
-            report["artifact_completeness"] for report in reports.values()
+        "strict_evaluation_coverage": aggregate_completeness(
+            report["strict_evaluation_coverage"] for report in reports.values()
+        ),
+        "protocol_conformance": aggregate_completeness(
+            report["protocol_conformance"] for report in reports.values()
         ),
     }
-    validation["strict_overall"] = (
-        "fail"
-        if validation["metric_parity"] == "fail"
-        or validation["artifact_completeness"] == "fail"
-        else validation["artifact_completeness"]
+    validation["strict_overall"] = aggregate_completeness(
+        (
+            validation["metric_parity"],
+            validation["strict_evaluation_coverage"],
+            validation["protocol_conformance"],
+        )
     )
     _write_csv(out / "artifact_metrics_current_eval.csv", metric_rows)
     atomic_write_json(str(out / "artifact_validation.json"), validation)
@@ -312,7 +324,12 @@ def main(raw_args: list[str] | None = None) -> int:
         json.dumps(
             {
                 key: validation[key]
-                for key in ("metric_parity", "artifact_completeness", "strict_overall")
+                for key in (
+                    "metric_parity",
+                    "strict_evaluation_coverage",
+                    "protocol_conformance",
+                    "strict_overall",
+                )
             },
             sort_keys=True,
         )

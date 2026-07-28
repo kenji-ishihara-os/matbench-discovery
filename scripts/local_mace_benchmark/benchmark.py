@@ -20,7 +20,19 @@ from scripts.local_mace_benchmark.config import (
     render_effective_config,
     require_task_energy_gates,
 )
+from scripts.local_mace_benchmark.direct import (
+    direct_execution_profile,
+    execute_direct,
+    expand_full_commands,
+    validate_full_gate,
+    write_direct_plan,
+)
 from scripts.local_mace_benchmark.evaluate import evaluate_run
+from scripts.local_mace_benchmark.gate_validation import validate_scientific_gates
+from scripts.local_mace_benchmark.identity import (
+    attach_run_identity,
+    manifest_run_identity_hash,
+)
 from scripts.local_mace_benchmark.provenance import (
     dataset_inventory,
     git_snapshot,
@@ -74,7 +86,28 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--slurm-only",
         action="store_true",
-        help="Create manifests and Slurm scripts without executing or submitting them",
+        help="Legacy: create Slurm scripts without executing or submitting them",
+    )
+    parser.add_argument(
+        "--plan-only",
+        action="store_true",
+        help="Create an identity-bound direct DAG/gate without executing it",
+    )
+    parser.add_argument(
+        "--gpu-indices",
+        default="0",
+        help="Comma-separated physical GPU indices for direct full execution",
+    )
+    parser.add_argument(
+        "--direct-workers",
+        type=int,
+        help="Concurrent direct workers; defaults to the selected GPU count",
+    )
+    parser.add_argument(
+        "--retry-limit",
+        type=int,
+        default=1,
+        help="Per-shard retry limit for direct full execution",
     )
     parser.add_argument(
         "--confirm-expensive-run",
@@ -125,30 +158,6 @@ def _validate_md_subset_systems(config: BenchmarkConfig, repository_root: Path) 
             f"Unknown MD subset systems in current reference: {missing}; "
             f"available systems: {sorted(available)}"
         )
-
-
-def _validate_full_gate(path_value: str | None) -> dict[str, object]:
-    if not path_value:
-        raise ConfigError("Direct full execution requires --full-gate-file")
-    path = Path(path_value).expanduser().resolve()
-    gate = _read_manifest(path)
-    required_true = (
-        "all_dry_runs_passed",
-        "bounded_subsets_passed",
-        "representative_pilots_passed",
-        "checkpoint_provenance_verified",
-        "task_energy_gates_passed",
-        "resource_estimate_reviewed",
-        "storage_checked",
-        "scheduler_documentation_reviewed",
-        "scheduler_limits_known",
-        "array_dependency_and_retry_policy_reviewed",
-        "authorize_full_execution",
-    )
-    failed = [key for key in required_true if gate.get(key) is not True]
-    if gate.get("schema_version") != 2 or failed:
-        raise ConfigError(f"Full gate is not satisfied; false/missing fields: {failed}")
-    return gate
 
 
 def _generated_run_id(config: BenchmarkConfig, mode: str) -> str:
@@ -217,8 +226,9 @@ def _new_manifest(
     profile = Model.from_ref(config.profile_model_key)
     environment = profile.metadata.get("environment") or {}
     now = utc_now()
-    return {
-        "schema_version": 1,
+    datasets = dataset_inventory(repository["root"])
+    manifest: dict[str, Any] = {
+        "schema_version": 2,
         "run_id": run_dir.name,
         "run_dir": str(run_dir),
         "mode": mode,
@@ -243,12 +253,14 @@ def _new_manifest(
             "requested_current_dependencies": list(config.dependencies),
             "user_provenance": config.provenance,
         },
-        "datasets": dataset_inventory(repository["root"]),
+        "datasets": datasets,
         "tasks": {
             task: {"status": "pending", "commands": []} for task in config.enabled_tasks
         },
         "command_records": [],
     }
+    attach_run_identity(manifest)
+    return manifest
 
 
 def _read_manifest(path: Path) -> dict[str, Any]:
@@ -268,6 +280,7 @@ def _validate_resume(
     config: BenchmarkConfig,
     *,
     repository_commit: str,
+    repository_state_hash: str,
     checkpoint_sha256: str,
     runtime_profile_hash: str,
     mode: str | None = None,
@@ -294,6 +307,8 @@ def _validate_resume(
         or repository.get("commit") != repository_commit
     ):
         raise ConfigError("Cannot resume: Matbench Discovery commit differs")
+    if repository.get("source_state_hash") != repository_state_hash:
+        raise ConfigError("Cannot resume: benchmark source-state hash differs")
     if mode is not None and manifest.get("mode") != mode:
         raise ConfigError(
             f"Cannot resume: manifest mode={manifest.get('mode')!r}, expected {mode!r}"
@@ -311,6 +326,7 @@ def _validate_resume(
         raise ConfigError(
             "Cannot resume: benchmark.toml or its resolved paths differ from manifest"
         )
+    manifest_run_identity_hash(manifest)
 
 
 def _prepare_run(
@@ -334,6 +350,7 @@ def _prepare_run(
             manifest,
             config,
             repository_commit=str(repository["commit"]),
+            repository_state_hash=str(repository["source_state_hash"]),
             checkpoint_sha256=checkpoint_sha256,
             runtime_profile_hash=str(runtime_profile["runtime_profile_hash"]),
             mode=mode,
@@ -363,6 +380,7 @@ def _print_validation(
     repository: dict[str, object],
     runtime_profile: dict[str, object],
 ) -> None:
+    gate_report = validate_scientific_gates(config)
     output = {
         "status": "valid",
         "configuration": config.as_manifest_dict(),
@@ -372,13 +390,13 @@ def _print_validation(
         "runtime_profile_hash": runtime_profile["runtime_profile_hash"],
         "runtime_python": str(config.runtime_python),
         "historical_dependencies_injected": False,
-        "energy_gates": config.energy_gates,
-        "task_energy_gate_status": {
-            task: (
-                "pass" if not config.failed_energy_gates(task) else "blocked"
-            )
-            for task in config.enabled_tasks
-        },
+        "legacy_unbound_energy_gates": config.energy_gates,
+        "scientific_gate_report": gate_report,
+        "scientific_metrics_status": (
+            "publishable"
+            if gate_report["scientific_full_publishable"]
+            else "blocked_missing_evidence"
+        ),
     }
     print(json.dumps(output, indent=2, sort_keys=True, allow_nan=False))
 
@@ -399,6 +417,69 @@ def _completed_commands(manifest: dict[str, Any]) -> set[str]:
 def _update_manifest(path: Path, manifest: dict[str, Any]) -> None:
     manifest["updated_at"] = utc_now()
     write_manifest(path, manifest)
+
+
+def _parse_gpu_indices(value: str, *, device: str) -> tuple[int, ...]:
+    if device == "cpu":
+        return ()
+    try:
+        indices = tuple(int(item.strip()) for item in value.split(",") if item.strip())
+    except ValueError as exc:
+        raise ConfigError("--gpu-indices must be comma-separated integers") from exc
+    if not indices:
+        raise ConfigError("CUDA direct execution requires at least one GPU index")
+    if len(set(indices)) != len(indices) or any(index < 0 for index in indices):
+        raise ConfigError("--gpu-indices must be unique non-negative integers")
+    return indices
+
+
+def _full_md_systems(
+    config: BenchmarkConfig, repository_root: Path
+) -> tuple[str, ...]:
+    if "md" not in config.enabled_tasks:
+        return ()
+    from matbench_discovery.md import list_reference_systems
+
+    reference = dataset_inventory(repository_root)["md_reference"]
+    if reference.get("exists") is not True:
+        raise ConfigError("Full MD requires the current DynaMat reference file")
+    return tuple(list_reference_systems(str(reference["path"])))
+
+
+def _require_dataset_hashes(
+    manifest: dict[str, Any], enabled_tasks: tuple[str, ...]
+) -> None:
+    required_by_task = {
+        "discovery": ("discovery_wbm_summary", "discovery_wbm_structures"),
+        "kappa": ("kappa_structures", "kappa_reference"),
+        "md": ("md_reference",),
+        "diatomics": ("diatomics_reference",),
+    }
+    datasets = manifest.get("datasets")
+    if not isinstance(datasets, dict):
+        raise ConfigError("Manifest lacks dataset byte identities")
+    required = {
+        dataset
+        for task in enabled_tasks
+        for dataset in required_by_task[task]
+    }
+    failures = [
+        name
+        for name in sorted(required)
+        if not isinstance(datasets.get(name), dict)
+        or datasets[name].get("exists") is not True
+        or not datasets[name].get("actual_sha256")
+        or not datasets[name].get("actual_md5")
+    ]
+    if failures:
+        raise ConfigError(
+            f"Full execution dataset byte hashes are missing: {failures}"
+        )
+    manifest["dataset_registry_mismatches"] = [
+        name
+        for name in sorted(required)
+        if datasets[name].get("hash_verified") is not True
+    ]
 
 
 def _score_existing(
@@ -433,7 +514,6 @@ def main(raw_args: list[str] | None = None) -> int:  # noqa: PLR0911
             runtime_python_override=args.runtime_python,
         )
         _validate_md_subset_systems(config, repository_root)
-        require_task_energy_gates(config)
         repository = git_snapshot(repository_root)
         checkpoint_sha256 = sha256_file(config.checkpoint_path)
         runtime_profile = build_runtime_profile(
@@ -445,22 +525,25 @@ def main(raw_args: list[str] | None = None) -> int:  # noqa: PLR0911
         )
 
         if args.mode == "validate":
-            if args.resume or args.slurm_only or args.print_commands:
+            if args.resume or args.slurm_only or args.plan_only or args.print_commands:
                 parser.error(
-                    "validate does not accept --resume, --slurm-only, or "
-                    "--print-commands"
+                    "validate does not accept --resume, planning, or --print-commands"
                 )
             _print_validation(config, repository, runtime_profile)
             return 0
 
+        if args.plan_only and args.slurm_only:
+            parser.error("--plan-only and --slurm-only are mutually exclusive")
+        if args.plan_only and args.mode != "full":
+            parser.error("--plan-only is only valid with full mode")
         if args.mode == "full" and not args.confirm_expensive_run:
             parser.error("full requires --confirm-expensive-run")
-        if args.mode == "full" and not args.print_commands and not args.slurm_only:
-            _validate_full_gate(args.full_gate_file)
         if args.mode == "score-only" and not args.run_dir:
             parser.error("score-only requires --run-dir")
-        if args.mode == "score-only" and (args.print_commands or args.slurm_only):
-            parser.error("score-only cannot print commands or generate Slurm scripts")
+        if args.mode == "score-only" and (
+            args.print_commands or args.slurm_only or args.plan_only
+        ):
+            parser.error("score-only cannot print commands or generate plans")
 
         run_dir = _resolve_run_dir(
             config,
@@ -474,14 +557,32 @@ def main(raw_args: list[str] | None = None) -> int:  # noqa: PLR0911
                 manifest,
                 config,
                 repository_commit=str(repository["commit"]),
+                repository_state_hash=str(repository["source_state_hash"]),
                 checkpoint_sha256=checkpoint_sha256,
                 runtime_profile_hash=str(runtime_profile["runtime_profile_hash"]),
             )
+            if manifest.get("mode") == "full":
+                require_task_energy_gates(config)
             return _score_existing(config, run_dir=run_dir, manifest=manifest)
 
         commands = build_commands(config, args.mode, run_dir)
+        gpu_indices: tuple[int, ...] = ()
+        execution: dict[str, object] | None = None
+        direct_commands = commands
+        if args.mode == "full":
+            gpu_indices = _parse_gpu_indices(args.gpu_indices, device=config.device)
+            worker_default = len(gpu_indices) if gpu_indices else 1
+            execution = direct_execution_profile(
+                gpu_indices=gpu_indices,
+                max_workers=args.direct_workers or worker_default,
+                retry_limit=args.retry_limit,
+            )
+            direct_commands = expand_full_commands(
+                commands,
+                md_systems=_full_md_systems(config, repository_root),
+            )
         if args.print_commands:
-            for command in commands:
+            for command in direct_commands:
                 print(f"# {command.task}/{command.phase}")
                 print(command.shell_command)
             return 0
@@ -495,19 +596,103 @@ def main(raw_args: list[str] | None = None) -> int:  # noqa: PLR0911
             checkpoint_sha256=checkpoint_sha256,
             runtime_profile=runtime_profile,
         )
-        slurm_paths = write_slurm_scripts(
-            config,
-            run_dir=run_dir,
-            repo_root=repository_root,
-            commit=str(repository["commit"]),
-        )
-        manifest["slurm_scripts"] = [str(path) for path in slurm_paths]
+        manifest["scientific_gate_report"] = validate_scientific_gates(config)
         _update_manifest(manifest_path, manifest)
         if args.slurm_only:
+            slurm_paths = write_slurm_scripts(
+                config,
+                run_dir=run_dir,
+                repo_root=repository_root,
+                commit=str(repository["commit"]),
+            )
+            manifest["slurm_scripts"] = [str(path) for path in slurm_paths]
             manifest["status"] = "planned"
             _update_manifest(manifest_path, manifest)
             print(f"Generated {len(slurm_paths)} scripts under {run_dir / 'slurm'}")
             print("No jobs were submitted.")
+            return 0
+
+        if args.mode == "full":
+            if execution is None:
+                raise RuntimeError("Direct execution profile was not created")
+            dag_path = run_dir / "direct/direct-dag.json"
+            gate_template_path = run_dir / "direct/full-gate-template.json"
+            if args.plan_only:
+                dag_path, gate_template_path = write_direct_plan(
+                    direct_commands,
+                    run_dir=run_dir,
+                    repo_root=repository_root,
+                    manifest=manifest,
+                    execution=execution,
+                )
+                manifest["status"] = "planned"
+                manifest["direct_execution"] = {
+                    "dag_path": str(dag_path),
+                    "dag_sha256": sha256_file(dag_path),
+                    "gate_template_path": str(gate_template_path),
+                    "execution_backend": execution,
+                }
+                _update_manifest(manifest_path, manifest)
+                print(f"Direct full plan: {dag_path}")
+                print(f"Fail-closed gate template: {gate_template_path}")
+                print("No benchmark process was started.")
+                return 0
+            if not args.resume:
+                raise ConfigError(
+                    "Direct full execution requires a prior --plan-only run and "
+                    "--resume with its run directory"
+                )
+            if not dag_path.is_file():
+                raise ConfigError(f"Direct DAG does not exist: {dag_path}")
+            if not args.full_gate_file:
+                raise ConfigError("Direct full execution requires --full-gate-file")
+            _require_dataset_hashes(manifest, config.enabled_tasks)
+            require_task_energy_gates(config)
+            gate = validate_full_gate(
+                args.full_gate_file,
+                manifest=manifest,
+                dag_path=dag_path,
+                execution=execution,
+            )
+            manifest["full_authorization"] = {
+                "gate_file": str(Path(args.full_gate_file).resolve()),
+                "gate_sha256": sha256_file(args.full_gate_file),
+                "approved_by": gate["approved_by"],
+                "approved_at": gate["approved_at"],
+                "expires_at": gate["expires_at"],
+            }
+            manifest["status"] = "running"
+            if manifest.get("started_at") is None:
+                manifest["started_at"] = utc_now()
+            _update_manifest(manifest_path, manifest)
+
+            def persist_direct_manifest() -> None:
+                _update_manifest(manifest_path, manifest)
+
+            return_code = execute_direct(
+                direct_commands,
+                repo_root=repository_root,
+                run_dir=run_dir,
+                manifest=manifest,
+                expected_checkpoint_sha256=checkpoint_sha256,
+                execution=execution,
+                persist_manifest=persist_direct_manifest,
+            )
+            if return_code:
+                manifest["status"] = "failed"
+                manifest["ended_at"] = utc_now()
+                _update_manifest(manifest_path, manifest)
+                return return_code
+            manifest["status"] = "completed"
+            manifest["ended_at"] = utc_now()
+            _update_manifest(manifest_path, manifest)
+            evaluate_run(
+                run_dir,
+                profile_model_key=config.profile_model_key,
+                mode=args.mode,
+                enabled_tasks=config.enabled_tasks,
+            )
+            print(f"Direct full run completed: {run_dir}")
             return 0
 
         manifest["status"] = "running"
@@ -561,7 +746,15 @@ def main(raw_args: list[str] | None = None) -> int:  # noqa: PLR0911
         return 0  # noqa: TRY300
     except KeyboardInterrupt:
         return 130
-    except (ConfigError, FileNotFoundError, OSError, RuntimeError, ValueError) as exc:
+    except (
+        ConfigError,
+        FileNotFoundError,
+        json.JSONDecodeError,
+        OSError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+    ) as exc:
         parser.error(str(exc))
 
 

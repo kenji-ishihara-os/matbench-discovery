@@ -30,11 +30,34 @@ ENERGY_GATE_KEYS: Final = (
     "pass_absolute_total_energy",
     "pass_mp_formation_energy",
 )
+CANONICAL_ENERGY_GATES: Final = (
+    "PASS_FORCE_STRESS",
+    "PASS_RELATIVE_ENERGY",
+    "PASS_ABSOLUTE_TOTAL_ENERGY",
+    "PASS_MP_FORMATION_ENERGY",
+)
+GATE_EVIDENCE_VALIDATOR: Final = (
+    "scripts.local_mace_benchmark.gate_validation:v1"
+)
+GATE_RECORD_KEYS: Final = frozenset(
+    {"status", "evidence_file", "evidence_sha256", "validator", "validated_at"}
+)
 TASK_ENERGY_GATES: Final = {
-    "discovery": ("pass_mp_formation_energy",),
-    "kappa": ("pass_force_stress",),
-    "md": ("pass_force_stress", "pass_absolute_total_energy"),
-    "diatomics": ("pass_relative_energy",),
+    "discovery": ("PASS_MP_FORMATION_ENERGY",),
+    "kappa": ("PASS_FORCE_STRESS",),
+    "md": ("PASS_FORCE_STRESS", "PASS_ABSOLUTE_TOTAL_ENERGY"),
+    # This wrapper intentionally offers no partially publishable full task.
+    "diatomics": ("PASS_RELATIVE_ENERGY", "PASS_ABSOLUTE_TOTAL_ENERGY"),
+}
+METRIC_FAMILY_GATE_REQUIREMENTS: Final = {
+    "discovery.formation_energy_and_classification": (
+        "PASS_MP_FORMATION_ENERGY",
+    ),
+    "kappa.force_stress_derived": ("PASS_FORCE_STRESS",),
+    "md.force_stress_metrics": ("PASS_FORCE_STRESS",),
+    "md.absolute_energy_metrics": ("PASS_ABSOLUTE_TOTAL_ENERGY",),
+    "diatomics.shape_and_relative_energy_metrics": ("PASS_RELATIVE_ENERGY",),
+    "diatomics.pbe_absolute_energy_metrics": ("PASS_ABSOLUTE_TOTAL_ENERGY",),
 }
 
 _ROOT_KEYS: Final = frozenset(
@@ -51,6 +74,8 @@ _ROOT_KEYS: Final = frozenset(
         "output_root",
         "provenance",
         "energy_gates",
+        "gate_evidence",
+        "contamination_audit",
         "tasks",
     }
 )
@@ -109,6 +134,8 @@ class BenchmarkConfig:
     dependencies: tuple[str, ...]
     provenance: dict[str, str | int | float | bool | list[str]]
     energy_gates: dict[str, bool]
+    gate_evidence: dict[str, dict[str, str]]
+    contamination_audit: dict[str, str]
     tasks: dict[str, dict[str, object]]
     output_root: Path
 
@@ -134,7 +161,7 @@ class BenchmarkConfig:
         return tuple(
             gate
             for gate in TASK_ENERGY_GATES[task]
-            if self.energy_gates.get(gate) is not True
+            if self.gate_evidence.get(gate, {}).get("status") != "pass"
         )
 
     def as_manifest_dict(self) -> dict[str, object]:
@@ -153,7 +180,14 @@ class BenchmarkConfig:
             "runtime_python": str(self.runtime_python),
             "dependencies": list(self.dependencies),
             "provenance": self.provenance,
-            "energy_gates": self.energy_gates,
+            "legacy_unbound_energy_gates": self.energy_gates,
+            "gate_evidence": self.gate_evidence,
+            "contamination_audit": self.contamination_audit,
+            "metric_family_gate_requirements": {
+                key: list(value)
+                for key, value in METRIC_FAMILY_GATE_REQUIREMENTS.items()
+            },
+            "metric_family_partial_results": False,
             "tasks": self.tasks,
             "output_root": str(self.output_root),
         }
@@ -344,6 +378,7 @@ def _validate_provenance(
 
 
 def _validate_energy_gates(raw: object) -> dict[str, bool]:
+    """Parse legacy booleans without treating them as scientific evidence."""
     table = _expect_mapping(raw, "energy_gates")
     if unknown := set(table) - set(ENERGY_GATE_KEYS):
         raise ConfigError(f"Unknown energy_gates keys: {sorted(unknown)}")
@@ -356,21 +391,55 @@ def _validate_energy_gates(raw: object) -> dict[str, bool]:
     return validated
 
 
-def require_task_energy_gates(config: BenchmarkConfig) -> None:
-    """Block benchmark execution until every enabled task's energy gate passes."""
-    failures = {
-        task: config.failed_energy_gates(task)
-        for task in config.enabled_tasks
-        if config.failed_energy_gates(task)
+def _validate_gate_record(raw: object, label: str) -> dict[str, str]:
+    table = _expect_mapping(raw, label)
+    if unknown := set(table) - GATE_RECORD_KEYS:
+        raise ConfigError(f"Unknown {label} keys: {sorted(unknown)}")
+    status = table.get("status", "blocked")
+    if status not in {"pass", "fail", "blocked"}:
+        raise ConfigError(f"{label}.status must be pass, fail, or blocked")
+    validated = {"status": str(status)}
+    for key in ("evidence_file", "evidence_sha256", "validator", "validated_at"):
+        value = table.get(key, "")
+        if not isinstance(value, str):
+            raise ConfigError(f"{label}.{key} must be a string")
+        validated[key] = value
+    evidence_file = Path(validated["evidence_file"])
+    if evidence_file.is_absolute() or ".." in evidence_file.parts:
+        raise ConfigError(f"{label}.evidence_file must stay inside the model directory")
+    digest = validated["evidence_sha256"]
+    if digest and (
+        len(digest) != 64
+        or any(char not in "0123456789abcdef" for char in digest)
+    ):
+        raise ConfigError(f"{label}.evidence_sha256 must be a lowercase SHA-256")
+    return validated
+
+
+def _validate_gate_evidence(raw: object) -> dict[str, dict[str, str]]:
+    table = _expect_mapping(raw, "gate_evidence")
+    if unknown := set(table) - set(CANONICAL_ENERGY_GATES):
+        raise ConfigError(f"Unknown gate_evidence keys: {sorted(unknown)}")
+    return {
+        gate: _validate_gate_record(record, f"gate_evidence.{gate}")
+        for gate, record in table.items()
     }
+
+
+def require_task_energy_gates(config: BenchmarkConfig) -> None:
+    """Require evidence-bound task gates and benchmark-independence evidence."""
+    from scripts.local_mace_benchmark.gate_validation import validate_scientific_gates
+
+    report = validate_scientific_gates(config)
+    failures = report["task_failures"]
     if failures:
         rendered = ", ".join(
             f"{task}={list(gates)}" for task, gates in failures.items()
         )
         raise ConfigError(
             "Task-specific energy validation gates are not satisfied: "
-            f"{rendered}. A true value is an evidence-backed assertion, not a "
-            "request to fit an offset on benchmark labels."
+            f"{rendered}. Legacy booleans are not evidence. Full/scored results "
+            "also require a hash-verified PASS_BENCHMARK_INDEPENDENCE audit."
         )
 
 
@@ -497,6 +566,11 @@ def load_benchmark_config(
 
     provenance = _validate_provenance(raw.get("provenance", {}))
     energy_gates = _validate_energy_gates(raw.get("energy_gates", {}))
+    gate_evidence = _validate_gate_evidence(raw.get("gate_evidence", {}))
+    contamination_audit = _validate_gate_record(
+        raw.get("contamination_audit", {}),
+        "contamination_audit",
+    )
     return BenchmarkConfig(
         model_dir=resolved_model_dir,
         config_path=config_path,
@@ -511,6 +585,8 @@ def load_benchmark_config(
         dependencies=tuple(dependencies),
         provenance=provenance,
         energy_gates=energy_gates,
+        gate_evidence=gate_evidence,
+        contamination_audit=contamination_audit,
         tasks=tasks,
         output_root=output_root,
     )
@@ -553,6 +629,20 @@ def render_effective_config(config: BenchmarkConfig) -> str:
         f"{key} = {_toml_value(config.energy_gates[key])}"
         for key in ENERGY_GATE_KEYS
     )
+    for gate in CANONICAL_ENERGY_GATES:
+        if gate not in config.gate_evidence:
+            continue
+        lines.extend(("", f"[gate_evidence.{gate}]"))
+        lines.extend(
+            f"{key} = {_toml_value(value)}"
+            for key, value in sorted(config.gate_evidence[gate].items())
+        )
+    if config.contamination_audit:
+        lines.extend(("", "[contamination_audit]"))
+        lines.extend(
+            f"{key} = {_toml_value(value)}"
+            for key, value in sorted(config.contamination_audit.items())
+        )
     for task in TASK_NAMES:
         if task not in config.tasks:
             continue
