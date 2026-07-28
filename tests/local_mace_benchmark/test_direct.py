@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from scripts.local_mace_benchmark.direct import (
+    _manifest_binding,
     direct_execution_profile,
     full_gate_template,
     validate_full_gate,
@@ -124,3 +125,21 @@ def test_schema_v3_full_gate_is_bound_to_identity_and_pilot(tmp_path: Path) -> N
             dag_path=dag_path,
             execution=execution,
         )
+
+
+def test_full_gate_task_binding_survives_sorted_json_round_trip(
+    tmp_path: Path,
+) -> None:
+    manifest = _manifest(tmp_path)
+    manifest["tasks"] = {
+        "discovery": {"status": "pending", "commands": []},
+        "diatomics": {"status": "pending", "commands": []},
+    }
+    attach_run_identity(manifest)
+
+    before = _manifest_binding(manifest)
+    reloaded = json.loads(json.dumps(manifest, sort_keys=True))
+    after = _manifest_binding(reloaded)
+
+    assert before == after
+    assert before["enabled_tasks"] == ["diatomics", "discovery"]

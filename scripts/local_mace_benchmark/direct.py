@@ -246,7 +246,7 @@ def _manifest_binding(manifest: Mapping[str, object]) -> dict[str, object]:
         "base_environment_hash": runtime.get("resolved_environment_hash"),
         "model_runtime_profile_hash": runtime.get("runtime_profile_hash"),
         "protocol_hash": manifest.get("protocol_hash"),
-        "enabled_tasks": list(tasks),
+        "enabled_tasks": sorted(map(str, tasks)),
         "dataset_registry_mismatches": sorted(
             str(name)
             for name, record in datasets.items()

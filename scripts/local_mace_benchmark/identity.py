@@ -57,9 +57,9 @@ def build_run_identity_payload(manifest: Mapping[str, object]) -> dict[str, obje
     }
     tasks = manifest.get("tasks")
     enabled_tasks = (
-        list(tasks)
+        sorted(map(str, tasks))
         if isinstance(tasks, Mapping)
-        else list(configuration.get("tasks", {}))
+        else sorted(map(str, configuration.get("tasks", {})))
     )
     protocol = runtime.get("protocol")
     return {
