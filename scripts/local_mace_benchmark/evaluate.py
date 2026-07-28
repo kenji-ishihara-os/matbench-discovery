@@ -330,6 +330,31 @@ def evaluate_run(
     from scripts.local_mace_benchmark.provenance import utc_now
 
     resolved_run_dir = Path(run_dir).resolve()
+    manifest_path = resolved_run_dir / "manifest.json"
+    manifest: dict[str, object] = {}
+    try:
+        loaded_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if isinstance(loaded_manifest, dict):
+            manifest = loaded_manifest
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        pass
+    scientific_gate_report = manifest.get("scientific_gate_report")
+    scientific_full_publishable = bool(
+        isinstance(scientific_gate_report, dict)
+        and scientific_gate_report.get("scientific_full_publishable") is True
+    )
+    scientific_output_mode = str(
+        manifest.get(
+            "scientific_output_mode",
+            (
+                "evidence_bound"
+                if mode == "full" and scientific_full_publishable
+                else "diagnostic_only_unvalidated_full"
+                if mode == "full"
+                else "diagnostic_only_bounded"
+            ),
+        )
+    )
     full_coverage = mode == "full"
     evaluators: dict[str, Callable[[], dict[str, object]]] = {
         "discovery": lambda: evaluate_discovery(
@@ -377,22 +402,22 @@ def evaluate_run(
                 ValueError,
             ) as exc:
                 tasks["geo_opt"] = _error_result(exc)
+    if mode == "full" and not scientific_full_publishable:
+        for result in tasks.values():
+            result["scientific_publishable"] = False
+        discovery = tasks.get("discovery")
+        if isinstance(discovery, dict):
+            discovery["valid_for_ranking"] = False
+            discovery["metric_validity"] = "diagnostic_only_unvalidated_full"
     summary: dict[str, Any] = {
         "schema_version": 1,
         "generated_at": utc_now(),
         "mode": mode,
         "profile_model_key": profile_model_key,
+        "scientific_output_mode": scientific_output_mode,
         "aggregate_status": "not_defined_by_upstream",
         "tasks": tasks,
     }
-    manifest_path = resolved_run_dir / "manifest.json"
-    scientific_gate_report: object = None
-    try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if isinstance(manifest, dict):
-            scientific_gate_report = manifest.get("scientific_gate_report")
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        pass
     families = (
         scientific_gate_report.get("metric_family_gate_requirements")
         if isinstance(scientific_gate_report, dict)
@@ -401,8 +426,8 @@ def evaluate_run(
     summary["metric_publication_policy"] = {
         "mode": (
             "evidence_bound_all_or_nothing"
-            if mode == "full"
-            else "diagnostic_only"
+            if mode == "full" and scientific_full_publishable
+            else scientific_output_mode
         ),
         "partial_metric_family_results": False,
         "metric_families": families if mode == "full" else {

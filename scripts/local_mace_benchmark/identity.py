@@ -66,6 +66,14 @@ def build_run_identity_payload(manifest: Mapping[str, object]) -> dict[str, obje
         "schema_version": RUN_IDENTITY_SCHEMA_VERSION,
         "run_id": manifest.get("run_id"),
         "mode": manifest.get("mode"),
+        "scientific_output_mode": manifest.get(
+            "scientific_output_mode",
+            (
+                "evidence_bound"
+                if manifest.get("mode") == "full"
+                else "diagnostic_only_bounded"
+            ),
+        ),
         "logical_model_key": manifest.get("logical_model_key"),
         "profile_model_key": manifest.get("profile_model_key"),
         "checkpoint_sha256": checkpoint.get("sha256"),

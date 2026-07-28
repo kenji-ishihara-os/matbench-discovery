@@ -127,6 +127,29 @@ diatomics requires both relative- and absolute-energy evidence, and MD requires 
 force/stress and absolute-energy evidence. There are no partially publishable full
 task results.
 
+When the user explicitly wants the complete computation before training provenance
+is available, full artifact generation can be authorized separately:
+
+```bash
+"$MBD_CURRENT_RUNTIME_PYTHON" -m scripts.local_mace_benchmark.benchmark \
+  --model-dir /path/to/model-dir \
+  --run-id <new-full-diagnostic-run-id> \
+  --gpu-indices 0,1 \
+  --direct-workers 2 \
+  --retry-limit 1 \
+  --confirm-expensive-run \
+  --allow-unvalidated-full-diagnostic \
+  --plan-only \
+  full
+```
+
+The same flag is required when resuming that exact plan. This does not turn a
+failed scientific gate into a pass: the manifest/run identity records
+`diagnostic_only_unvalidated_full`, Discovery is never marked valid for ranking,
+and every failed metric family remains `publishable=false`. It is useful for
+getting complete artifacts and provisional diagnostics while keeping later
+evidence-bound scoring fail-closed.
+
 ## Direct full execution on ama (no Slurm)
 
 Create an exact two-GPU plan first:

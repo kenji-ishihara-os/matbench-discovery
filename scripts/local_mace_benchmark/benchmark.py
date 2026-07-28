@@ -50,6 +50,9 @@ from scripts.local_mace_benchmark.slurm import write_slurm_scripts
 
 MODES = ("validate", "dry-run", "subset", "full", "score-only")
 RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+EVIDENCE_BOUND_OUTPUT = "evidence_bound"
+BOUNDED_DIAGNOSTIC_OUTPUT = "diagnostic_only_bounded"
+UNVALIDATED_FULL_DIAGNOSTIC_OUTPUT = "diagnostic_only_unvalidated_full"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -117,6 +120,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--full-gate-file",
         help="Required for direct full execution after all dry/subset/resource gates",
+    )
+    parser.add_argument(
+        "--allow-unvalidated-full-diagnostic",
+        action="store_true",
+        help=(
+            "Allow full artifact computation with failed scientific evidence gates. "
+            "Metrics remain diagnostic, non-ranking, and non-publishable."
+        ),
     )
     return parser
 
@@ -222,6 +233,7 @@ def _new_manifest(
     repository: dict[str, object],
     checkpoint_sha256: str,
     runtime_profile: dict[str, object],
+    scientific_output_mode: str,
 ) -> dict[str, Any]:
     profile = Model.from_ref(config.profile_model_key)
     environment = profile.metadata.get("environment") or {}
@@ -232,6 +244,7 @@ def _new_manifest(
         "run_id": run_dir.name,
         "run_dir": str(run_dir),
         "mode": mode,
+        "scientific_output_mode": scientific_output_mode,
         "status": "planned",
         "created_at": now,
         "updated_at": now,
@@ -284,6 +297,7 @@ def _validate_resume(
     checkpoint_sha256: str,
     runtime_profile_hash: str,
     mode: str | None = None,
+    scientific_output_mode: str | None = None,
 ) -> None:
     expected = {
         "logical_model_key": config.logical_model_key,
@@ -313,6 +327,13 @@ def _validate_resume(
         raise ConfigError(
             f"Cannot resume: manifest mode={manifest.get('mode')!r}, expected {mode!r}"
         )
+    if (
+        scientific_output_mode is not None
+        and manifest.get("scientific_output_mode") != scientific_output_mode
+    ):
+        raise ConfigError(
+            "Cannot resume: scientific output mode differs from the manifest"
+        )
     environment = manifest.get("environment")
     current_runtime = (
         environment.get("current_runtime") if isinstance(environment, dict) else None
@@ -338,6 +359,7 @@ def _prepare_run(
     repository: dict[str, object],
     checkpoint_sha256: str,
     runtime_profile: dict[str, object],
+    scientific_output_mode: str,
 ) -> tuple[dict[str, Any], Path]:
     manifest_path = run_dir / "manifest.json"
     if run_dir.exists():
@@ -354,6 +376,7 @@ def _prepare_run(
             checkpoint_sha256=checkpoint_sha256,
             runtime_profile_hash=str(runtime_profile["runtime_profile_hash"]),
             mode=mode,
+            scientific_output_mode=scientific_output_mode,
         )
     else:
         if resume:
@@ -368,6 +391,7 @@ def _prepare_run(
             repository=repository,
             checkpoint_sha256=checkpoint_sha256,
             runtime_profile=runtime_profile,
+            scientific_output_mode=scientific_output_mode,
         )
         _write_effective_config(config, run_dir)
         write_runtime_bundle(run_dir / "runtime", runtime_profile)
@@ -534,6 +558,10 @@ def main(raw_args: list[str] | None = None) -> int:  # noqa: PLR0911
 
         if args.plan_only and args.slurm_only:
             parser.error("--plan-only and --slurm-only are mutually exclusive")
+        if args.allow_unvalidated_full_diagnostic and args.mode != "full":
+            parser.error(
+                "--allow-unvalidated-full-diagnostic is only valid with full mode"
+            )
         if args.plan_only and args.mode != "full":
             parser.error("--plan-only is only valid with full mode")
         if args.mode == "full" and not args.confirm_expensive_run:
@@ -561,10 +589,23 @@ def main(raw_args: list[str] | None = None) -> int:  # noqa: PLR0911
                 checkpoint_sha256=checkpoint_sha256,
                 runtime_profile_hash=str(runtime_profile["runtime_profile_hash"]),
             )
-            if manifest.get("mode") == "full":
+            if (
+                manifest.get("mode") == "full"
+                and manifest.get("scientific_output_mode")
+                != UNVALIDATED_FULL_DIAGNOSTIC_OUTPUT
+            ):
                 require_task_energy_gates(config)
             return _score_existing(config, run_dir=run_dir, manifest=manifest)
 
+        scientific_output_mode = (
+            UNVALIDATED_FULL_DIAGNOSTIC_OUTPUT
+            if args.mode == "full" and args.allow_unvalidated_full_diagnostic
+            else (
+                EVIDENCE_BOUND_OUTPUT
+                if args.mode == "full"
+                else BOUNDED_DIAGNOSTIC_OUTPUT
+            )
+        )
         commands = build_commands(config, args.mode, run_dir)
         gpu_indices: tuple[int, ...] = ()
         execution: dict[str, object] | None = None
@@ -595,6 +636,7 @@ def main(raw_args: list[str] | None = None) -> int:  # noqa: PLR0911
             repository=repository,
             checkpoint_sha256=checkpoint_sha256,
             runtime_profile=runtime_profile,
+            scientific_output_mode=scientific_output_mode,
         )
         manifest["scientific_gate_report"] = validate_scientific_gates(config)
         _update_manifest(manifest_path, manifest)
@@ -647,7 +689,8 @@ def main(raw_args: list[str] | None = None) -> int:  # noqa: PLR0911
             if not args.full_gate_file:
                 raise ConfigError("Direct full execution requires --full-gate-file")
             _require_dataset_hashes(manifest, config.enabled_tasks)
-            require_task_energy_gates(config)
+            if scientific_output_mode != UNVALIDATED_FULL_DIAGNOSTIC_OUTPUT:
+                require_task_energy_gates(config)
             gate = validate_full_gate(
                 args.full_gate_file,
                 manifest=manifest,
@@ -660,6 +703,7 @@ def main(raw_args: list[str] | None = None) -> int:  # noqa: PLR0911
                 "approved_by": gate["approved_by"],
                 "approved_at": gate["approved_at"],
                 "expires_at": gate["expires_at"],
+                "scientific_output_mode": scientific_output_mode,
             }
             manifest["status"] = "running"
             if manifest.get("started_at") is None:

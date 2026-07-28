@@ -50,6 +50,61 @@ def test_full_requires_confirmation(model_dir: Path) -> None:
         benchmark.main(["--model-dir", str(model_dir), "full"])
 
 
+def test_unvalidated_full_diagnostic_plan_is_identity_bound(
+    model_dir: Path, tmp_path: Path
+) -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    run_dir = tmp_path / "unvalidated-full-plan"
+    assert (
+        benchmark.main(
+            [
+                "--model-dir",
+                str(model_dir),
+                "--repo-root",
+                str(repo_root),
+                "--run-dir",
+                str(run_dir),
+                "--gpu-indices",
+                "0,1",
+                "--direct-workers",
+                "2",
+                "--confirm-expensive-run",
+                "--allow-unvalidated-full-diagnostic",
+                "--plan-only",
+                "full",
+            ]
+        )
+        == 0
+    )
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    assert (
+        manifest["scientific_output_mode"]
+        == benchmark.UNVALIDATED_FULL_DIAGNOSTIC_OUTPUT
+    )
+    assert (
+        manifest["run_identity"]["payload"]["scientific_output_mode"]
+        == benchmark.UNVALIDATED_FULL_DIAGNOSTIC_OUTPUT
+    )
+    assert manifest["scientific_gate_report"]["scientific_full_publishable"] is False
+    gate = json.loads(
+        (run_dir / "direct/full-gate-template.json").read_text()
+    )
+    assert gate["run_identity_hash"] == manifest["run_identity_hash"]
+    assert gate["authorize_full_execution"] is False
+
+
+def test_unvalidated_full_diagnostic_flag_is_full_only(model_dir: Path) -> None:
+    with pytest.raises(SystemExit, match="2"):
+        benchmark.main(
+            [
+                "--model-dir",
+                str(model_dir),
+                "--allow-unvalidated-full-diagnostic",
+                "dry-run",
+            ]
+        )
+
+
 def test_current_md_subset_names_are_validated_before_execution(
     model_dir: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -200,6 +255,44 @@ def test_empty_artifact_summary_is_strict_json(tmp_path: Path) -> None:
     assert "NaN" not in serialized
     assert "Infinity" not in serialized
     assert (tmp_path / "summary.md").is_file()
+
+
+def test_unvalidated_full_summary_is_never_ranking_or_publishable(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "discovery").mkdir()
+    (tmp_path / "manifest.json").write_text(
+        json.dumps(
+            {
+                "scientific_output_mode": (
+                    benchmark.UNVALIDATED_FULL_DIAGNOSTIC_OUTPUT
+                ),
+                "scientific_gate_report": {
+                    "scientific_full_publishable": False,
+                    "metric_family_gate_requirements": {
+                        "discovery.formation_energy_and_classification": {
+                            "required_gates": ["PASS_MP_FORMATION_ENERGY"],
+                            "publishable": False,
+                        }
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    summary = evaluate_run(
+        tmp_path,
+        profile_model_key="mace_mp_0",
+        mode="full",
+        enabled_tasks=("discovery",),
+    )
+    discovery = summary["tasks"]["discovery"]
+    assert discovery["valid_for_ranking"] is False
+    assert discovery["scientific_publishable"] is False
+    assert (
+        summary["metric_publication_policy"]["mode"]
+        == benchmark.UNVALIDATED_FULL_DIAGNOSTIC_OUTPUT
+    )
 
 
 def test_reference_comparison_requires_exact_keys_and_finite_floats() -> None:
