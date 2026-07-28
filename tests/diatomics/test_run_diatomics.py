@@ -62,6 +62,36 @@ def test_run_diatomics_cli_validation(
     assert expected_stdout in capsys.readouterr().out
 
 
+def test_diatomics_print_cmd_forwards_quoted_checkpoint(
+    run_diatomics: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A checkpoint path containing spaces remains one CLI argument."""
+    import shlex
+
+    checkpoint = "/tmp/model dir/checkpoint.model"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_diatomics",
+            "--print-cmd",
+            "--model",
+            "mace-mp-0",
+            "--checkpoint",
+            checkpoint,
+            "--device",
+            "cuda",
+        ],
+    )
+    assert run_diatomics.main() == 0
+    command = shlex.split(capsys.readouterr().out)
+    index = command.index("--checkpoint")
+    assert command[index + 1] == checkpoint
+    assert command[command.index("--device") + 1] == "cuda"
+
+
 def test_trim_curve_to_finite(run_diatomics: ModuleType) -> None:
     """Non-finite samples outside the scored window are trimmed, inside it fatal."""
     distances = np.geomspace(0.1, 6.0, 30).tolist()

@@ -104,6 +104,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--geo-opt-file", help="Override the final relaxed-structure JSONL path"
     )
+    parser.add_argument(
+        "--checkpoint",
+        help="Override the model checkpoint/artifact for supported calculators",
+    )
     parser.add_argument("--dtype", choices=("float64", "float32"), default="float64")
     parser.add_argument("--device", choices=("cpu", "cuda"))
     parser.add_argument("--max-force", type=float)
@@ -172,6 +176,7 @@ def _print_cmd_args(args: argparse.Namespace, model_key: str) -> list[str]:
             "shard-dir": args.shard_dir,
             "pred-file": args.pred_file,
             "geo-opt-file": args.geo_opt_file,
+            "checkpoint": args.checkpoint,
             "max-force": args.max_force,
             "max-steps": args.max_steps,
             "ase-optimizer": args.ase_optimizer,
@@ -368,7 +373,12 @@ def main(raw_args: Sequence[str] | None = None) -> int:
         material_id: atoms_by_id[material_id] for material_id in assigned_material_ids
     }
     shard_path = f"{shard_dir}/shard-{shard_index:03d}-of-{n_shards:03d}.jsonl"
-    calculator = load_calculator(model_key, device=args.device, dtype=args.dtype)
+    calculator = load_calculator(
+        model_key,
+        device=args.device,
+        dtype=args.dtype,
+        checkpoint=args.checkpoint,
+    )
     shard = run_discovery_shard(
         calculator=calculator,
         model_key=model_key,

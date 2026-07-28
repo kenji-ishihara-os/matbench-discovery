@@ -431,6 +431,28 @@ def calc_diatomic_metrics(
     return results
 
 
+def summarize_diatomic_metrics(
+    metrics: dict[str, dict[str, float]],
+) -> dict[str, float]:
+    """Aggregate finite per-element metrics exactly as the model YAML writer does."""
+    # mean of each metric over the elements that have a finite value: skips elements
+    # whose windowed curve is degenerate (e.g. tortuosity is NaN for a flat curve), and
+    # drops a metric entirely if no element has a finite value rather than writing an
+    # invalid `.nan`. Union the keys since elements can differ (only some have a ref).
+    mean_metrics: dict[str, float] = {}
+    for metric in dict.fromkeys(
+        key for elem_metrics in metrics.values() for key in elem_metrics
+    ):
+        finite = [
+            val
+            for elem_metrics in metrics.values()
+            if (val := elem_metrics.get(metric)) is not None and np.isfinite(val)
+        ]
+        if finite:
+            mean_metrics[str(metric)] = float(f"{np.mean(finite):.4}")
+    return mean_metrics
+
+
 def write_metrics_to_yaml(
     model: Model,
     metrics: dict[str, dict[str, float]],
@@ -456,21 +478,7 @@ def write_metrics_to_yaml(
         dict[str, DiatomicsYamlValue]: The metrics.diatomics block written (file refs
             and run metadata first, then metric means across all elements).
     """
-    # mean of each metric over the elements that have a finite value: skips elements
-    # whose windowed curve is degenerate (e.g. tortuosity is NaN for a flat curve), and
-    # drops a metric entirely if no element has a finite value rather than writing an
-    # invalid `.nan`. Union the keys since elements can differ (only some have a ref).
-    mean_metrics: dict[str, DiatomicsYamlValue] = {}
-    for metric in dict.fromkeys(
-        key for elem_metrics in metrics.values() for key in elem_metrics
-    ):
-        finite = [
-            val
-            for elem_metrics in metrics.values()
-            if (val := elem_metrics.get(metric)) is not None and np.isfinite(val)
-        ]
-        if finite:
-            mean_metrics[str(metric)] = float(f"{np.mean(finite):.4}")
+    mean_metrics = summarize_diatomic_metrics(metrics)
 
     # carry over only recognized run metadata (it describes the source run, not the
     # computed metrics, so it stays valid on recalculation)

@@ -28,7 +28,6 @@ from scipy.stats import wasserstein_distance
 from matbench_discovery.data import file_ref_name, make_file_ref, merge_file_ref
 from matbench_discovery.enums import DataFiles, MbdKey, Model
 from matbench_discovery.hpc import COST_PROVENANCE_KEYS
-from matbench_discovery.phonons import thermal_conductivity as ltc
 
 KAPPA_ERROR_MAX = 2.0
 SRME_CENSORED = "srme_censored"
@@ -323,6 +322,11 @@ def _mode_kappa_values(kappas: pd.Series) -> np.ndarray | None:
         if (mode_values := _finite_array(mode_kappa)) is not None:
             return mode_values
     if {MbdKey.kappa_p_rta, MbdKey.kappa_c, Key.heat_capacity} <= keys:
+        # Most published/runner artifacts carry mode_kappa_tot_avg and never need the
+        # heavyweight phono3py calculation module. Import it only for legacy fallback
+        # records so score-only aggregation works in the core evaluator environment.
+        from matbench_discovery.phonons import thermal_conductivity as ltc
+
         try:
             mode_kappa = calculate_kappa_avg(
                 ltc.calc_mode_kappa_tot(

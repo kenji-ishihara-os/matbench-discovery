@@ -129,6 +129,76 @@ def test_checkpoint_specs_accept_declared_overrides() -> None:
             )
 
 
+@pytest.mark.parametrize(
+    ("model_key", "default_model"),
+    [("mace_mp_0", "medium"), ("mace_mpa_0", "medium-mpa-0")],
+)
+def test_mace_checkpoint_override_preserves_defaults(
+    model_key: str,
+    default_model: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MACE keeps its named default while accepting a validated local override."""
+    calls: list[dict[str, object]] = []
+    mace_module = ModuleType("mace")
+    mace_calculators = ModuleType("mace.calculators")
+
+    def fake_mace_mp(**kwargs: object) -> EMT:
+        calls.append(kwargs)
+        return EMT()
+
+    mace_calculators.mace_mp = fake_mace_mp  # type: ignore[attr-defined]
+    mace_module.calculators = mace_calculators  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "mace", mace_module)
+    monkeypatch.setitem(sys.modules, "mace.calculators", mace_calculators)
+
+    load_calculator(model_key, device="cpu", dtype="float32")
+    assert calls[-1] == {
+        "model": default_model,
+        "device": "cpu",
+        "default_dtype": "float32",
+        "enable_cueq": False,
+    }
+
+    checkpoint = tmp_path / "model with spaces.model"
+    checkpoint.write_bytes(b"checkpoint")
+    load_calculator(
+        model_key, device="cuda", dtype="float64", checkpoint=str(checkpoint)
+    )
+    assert calls[-1] == {
+        "model": str(checkpoint.resolve()),
+        "device": "cuda",
+        "default_dtype": "float64",
+        "enable_cueq": True,
+    }
+
+
+def test_explicit_checkpoint_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Missing, empty, directory, and unsupported overrides fail before loading."""
+    missing = tmp_path / "missing.model"
+    empty = tmp_path / "empty.model"
+    empty.touch()
+    directory = tmp_path / "checkpoint-dir"
+    directory.mkdir()
+
+    for invalid_path in (missing, empty, directory):
+        with pytest.raises(FileNotFoundError, match="not found or empty"):
+            load_calculator("mace_mp_0", device="cpu", checkpoint=str(invalid_path))
+
+    checkpoint = tmp_path / "valid.model"
+    checkpoint.write_bytes(b"checkpoint")
+    monkeypatch.setitem(
+        CALCULATORS,
+        "emt",
+        calculators.CalcSpec(calculators._emt),  # noqa: SLF001
+    )
+    with pytest.raises(ValueError, match="does not support"):
+        load_calculator("emt", device="cpu", checkpoint=str(checkpoint))
+
+
 def test_corrected_model_factory_contracts() -> None:
     """Registry factories retain model variants, modalities, and dtype support."""
     expected_closure_values = {

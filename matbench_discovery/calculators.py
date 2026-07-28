@@ -403,14 +403,16 @@ def resolve_device(model_key: str, device: str | None = None) -> str:
 
 
 def _mace(
-    checkpoint: str, head: str | None = None
-) -> Callable[[str, str], "Calculator"]:
-    def make_calc(device: str, dtype: str = "float64") -> "Calculator":
+    default_model: str, head: str | None = None
+) -> Callable[[str, str, str | None], "Calculator"]:
+    def make_calc(
+        device: str, dtype: str = "float64", checkpoint: str | None = None
+    ) -> "Calculator":
         from mace.calculators import mace_mp
 
         kwargs = {"head": head} if head else {}
         return mace_mp(
-            model=checkpoint,
+            model=checkpoint or default_model,
             device=device,
             default_dtype=dtype,
             enable_cueq=device == "cuda",

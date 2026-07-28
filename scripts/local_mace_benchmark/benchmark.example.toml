@@ -1,0 +1,30 @@
+# Copy this file to <model-dir>/benchmark.toml.
+schema_version = 1
+logical_model_key = "my-local-mace"
+profile_model_key = "mace-mp-0"
+checkpoint = "checkpoint.model"
+dtype = "float64"
+device = "cuda"
+dependencies = ["mace-torch==0.3.16"]
+# Relative paths resolve from <model-dir>.
+output_root = "../mbd-runs"
+
+[provenance]
+training_commit = "replace-with-training-commit"
+dataset = "replace-with-training-dataset-version"
+
+[tasks.discovery]
+n_shards = 32
+
+[tasks.kappa]
+n_shards = 16
+dry_run_size = 1
+
+[tasks.md]
+# Used only by subset mode. Omit to make subset use the official bounded dry-run.
+subset_systems = ["bulkAu"]
+subset_n_steps = 200
+
+[tasks.diatomics]
+subset_max_z = 3
+subset_n_points = 20

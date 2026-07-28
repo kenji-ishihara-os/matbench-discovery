@@ -1,0 +1,193 @@
+"""Run provenance, hashing, atomic manifests, and subprocess logging."""
+
+from __future__ import annotations
+
+import importlib.metadata
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from matbench_discovery.phonons.pipeline import atomic_write_json
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from scripts.local_mace_benchmark.commands import PlannedCommand
+
+
+def utc_now() -> str:
+    """Return an ISO-8601 UTC timestamp."""
+    return datetime.now(tz=UTC).isoformat()
+
+
+def sha256_file(path: str | Path) -> str:
+    """Hash a stable non-empty file and reject mutation during the read."""
+    import hashlib
+
+    file_path = Path(path)
+    if not file_path.is_file() or file_path.stat().st_size == 0:
+        raise FileNotFoundError(f"File is missing, empty, or not regular: {file_path}")
+    before = file_path.stat()
+    digest = hashlib.sha256()
+    with file_path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    after = file_path.stat()
+    before_identity = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
+    after_identity = (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)
+    if before_identity != after_identity:
+        raise RuntimeError(f"File changed while hashing: {file_path}")
+    return digest.hexdigest()
+
+
+def _git(repo_root: Path, *args: str) -> str:
+    git_executable = shutil.which("git")
+    if git_executable is None:
+        raise FileNotFoundError("git executable not found")
+    result = subprocess.run(
+        [git_executable, *args],
+        cwd=repo_root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout.strip()
+
+
+def git_snapshot(repo_root: str | Path) -> dict[str, object]:
+    """Capture the immutable base identity and current dirty state."""
+    root = Path(repo_root).resolve()
+    status = _git(root, "status", "--porcelain")
+    remotes = [
+        {"name": fields[0], "url": fields[1], "direction": fields[2].strip("()")}
+        for line in _git(root, "remote", "-v").splitlines()
+        if len(fields := line.split(maxsplit=2)) == 3
+    ]
+    return {
+        "root": str(root),
+        "commit": _git(root, "rev-parse", "HEAD"),
+        "commit_fuller": _git(root, "show", "-s", "--format=fuller", "HEAD"),
+        "branch": _git(root, "branch", "--show-current"),
+        "dirty": bool(status),
+        "status_porcelain": status.splitlines(),
+        "remotes": remotes,
+    }
+
+
+def installed_versions() -> dict[str, str | None]:
+    """Record outer orchestration versions without importing heavyweight runtimes."""
+
+    def distribution_version(*names: str) -> str | None:
+        for name in names:
+            try:
+                return importlib.metadata.version(name)
+            except importlib.metadata.PackageNotFoundError:
+                continue
+        return None
+
+    return {
+        "python": platform.python_version(),
+        "python_executable": sys.executable,
+        "matbench_discovery": distribution_version("matbench-discovery"),
+        "mace": distribution_version("mace-torch", "mace"),
+        "torch": distribution_version("torch"),
+        "ase": distribution_version("ase"),
+        "platform": platform.platform(),
+    }
+
+
+def dataset_inventory(repo_root: str | Path) -> dict[str, dict[str, object]]:
+    """Record canonical dataset paths and registry hashes without downloading."""
+    from matbench_discovery.enums import DataFiles
+
+    root = Path(repo_root).resolve()
+    data_files = {
+        "discovery_wbm_summary": DataFiles.wbm_summary,
+        "discovery_wbm_structures": DataFiles.wbm_initial_atoms,
+        "kappa_structures": DataFiles.phonondb_pbe_103_structures,
+        "kappa_reference": DataFiles.phonondb_pbe_103_kappa_no_nac,
+        "md_reference": DataFiles.dynamat_v1_0_md_trajectories,
+    }
+    inventory: dict[str, dict[str, object]] = {}
+    for label, data_file in data_files.items():
+        relative = Path(data_file.rel_path)
+        candidates = (root / relative, root / "data" / relative)
+        existing = next((path for path in candidates if path.is_file()), None)
+        expected_md5 = data_file.yaml[data_file.name].get("md5")
+        inventory[label] = {
+            "path": str(existing or candidates[-1]),
+            "exists": existing is not None,
+            "size_bytes": existing.stat().st_size if existing else None,
+            "registry_md5": expected_md5,
+        }
+    diatomic_path = root / "site/src/lib/diatomics-dft.json.gz"
+    inventory["diatomics_reference"] = {
+        "path": str(diatomic_path),
+        "exists": diatomic_path.is_file(),
+        "size_bytes": diatomic_path.stat().st_size if diatomic_path.is_file() else None,
+        "registry_md5": "0998ff21658f9c99d270a885d4be1b47",
+    }
+    return inventory
+
+
+def write_manifest(path: str | Path, manifest: Mapping[str, object]) -> None:
+    """Atomically persist a strict JSON run manifest."""
+    atomic_write_json(str(path), dict(manifest))
+
+
+def append_command_record(path: str | Path, record: Mapping[str, object]) -> None:
+    """Append one strict JSON command record and fsync it."""
+    with Path(path).open("a", encoding="utf-8") as file:
+        json.dump(record, file, sort_keys=True, allow_nan=False)
+        file.write("\n")
+        file.flush()
+        os.fsync(file.fileno())
+
+
+def run_command(
+    command: PlannedCommand,
+    *,
+    repo_root: str | Path,
+    run_dir: str | Path,
+    sequence: int,
+) -> dict[str, object]:
+    """Run one command with separate stdout/stderr logs and return provenance."""
+    resolved_run_dir = Path(run_dir).resolve()
+    log_dir = resolved_run_dir / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    stem = f"{sequence:03d}-{command.task}-{command.phase}"
+    stdout_path = log_dir / f"{stem}.stdout.log"
+    stderr_path = log_dir / f"{stem}.stderr.log"
+    started_at = utc_now()
+    with (
+        stdout_path.open("w", encoding="utf-8") as stdout,
+        stderr_path.open("w", encoding="utf-8") as stderr,
+    ):
+        result = subprocess.run(
+            command.argv,
+            cwd=Path(repo_root).resolve(),
+            stdout=stdout,
+            stderr=stderr,
+            check=False,
+            text=True,
+        )
+    ended_at = utc_now()
+    record: dict[str, object] = {
+        "task": command.task,
+        "phase": command.phase,
+        "argv": list(command.argv),
+        "shell_command": command.shell_command,
+        "started_at": started_at,
+        "ended_at": ended_at,
+        "return_code": result.returncode,
+        "stdout": str(stdout_path),
+        "stderr": str(stderr_path),
+    }
+    append_command_record(resolved_run_dir / "commands.log", record)
+    return record

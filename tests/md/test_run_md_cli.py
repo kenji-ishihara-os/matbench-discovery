@@ -17,7 +17,8 @@ DEFAULT_MD_OPTIONS = shlex.split(
 CUSTOM_MD_OPTIONS = shlex.split(
     "--out-dir /tmp/md-out --ref-file /tmp/ref.h5 "
     "--private-ref-file /tmp/private-ref.h5 --n-steps 123 --time-step-fs 0.5 "
-    "--record-interval 4 --seed 7 --dtype float32 --dry-run --systems bulkAu bulkCu"
+    "--record-interval 4 --seed 7 --dtype float32 --device cuda --dry-run "
+    "--systems bulkAu bulkCu"
 )
 WRITE_MD_OPTIONS = [*DEFAULT_MD_OPTIONS, "--write-yaml"]
 
@@ -83,3 +84,26 @@ def test_run_md_cli_validation(
     else:
         assert RUN_MD.main() == 0
         assert shlex.split(capsys.readouterr().out) == expected_cmd
+
+
+def test_run_md_print_cmd_forwards_quoted_checkpoint(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A checkpoint path containing spaces remains one CLI argument."""
+    checkpoint = "/tmp/model dir/checkpoint.model"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "run_md",
+            "--print-cmd",
+            "--model",
+            "mace-mp-0",
+            "--checkpoint",
+            checkpoint,
+        ],
+    )
+    assert RUN_MD.main() == 0
+    command = shlex.split(capsys.readouterr().out)
+    index = command.index("--checkpoint")
+    assert command[index + 1] == checkpoint

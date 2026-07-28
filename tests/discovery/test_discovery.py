@@ -354,6 +354,31 @@ def test_dependency_isolated_print_cmd(
     assert "--print-cmd" not in command
 
 
+def test_discovery_print_cmd_forwards_quoted_checkpoint(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Checkpoint paths survive the dependency-isolated shell command unchanged."""
+    checkpoint = "/tmp/model dir/checkpoint.model"
+    assert (
+        discovery_runner.main(
+            [
+                "--model",
+                "mace_mp_0",
+                "--print-cmd",
+                "--dry-run",
+                "--checkpoint",
+                checkpoint,
+            ]
+        )
+        == 0
+    )
+    import shlex
+
+    command = shlex.split(capsys.readouterr().out)
+    index = command.index("--checkpoint")
+    assert command[index + 1] == checkpoint
+
+
 def test_merge_paths_reuse_shard_run_date(tmp_path: Path) -> None:
     """A next-day run or merge resumes one prior directory and its artifact prefix."""
     # clearly-past dates so today's default shard dir can never shadow the glob

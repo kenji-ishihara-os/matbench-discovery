@@ -120,11 +120,16 @@ def main() -> int:
         "--n-points", type=int, default=119, help="Number of log-spaced distances"
     )
     parser.add_argument(
+        "--checkpoint",
+        help="Override the model checkpoint/artifact for supported calculators",
+    )
+    parser.add_argument(
         "--dtype",
         default="float64",
         choices=("float64", "float32"),
         help="Calculator float precision. default float64",
     )
+    parser.add_argument("--device", choices=("cpu", "cuda"))
     parser.add_argument(
         "--write-yaml",
         action="store_true",
@@ -162,6 +167,8 @@ def main() -> int:
                 "n-points": args.n_points,
                 "max-z": args.max_z,
                 "out-dir": args.out_dir,
+                "checkpoint": args.checkpoint,
+                "device": args.device,
             },
             ("dry-run", "merge-shards", "write-yaml"),
         )
@@ -244,7 +251,12 @@ def main() -> int:
         json_path = f"{out_dir}/{artifact_filename(today, 'diatomics')}"
     else:
         start_time = time.perf_counter()
-        calculator = load_calculator(args.model, dtype=args.dtype)
+        calculator = load_calculator(
+            args.model,
+            device=args.device,
+            dtype=args.dtype,
+            checkpoint=args.checkpoint,
+        )
         hardware = detect_hardware()  # after load: the backend's GPU is now initialized
         print(f"\nPredicting {n_pairs} diatomic curves for {args.model} on {hardware}")
         calc_diatomic_curve(

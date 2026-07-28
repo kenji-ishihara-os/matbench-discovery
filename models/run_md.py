@@ -74,6 +74,10 @@ def main() -> int:
             "diagnostics. Defaults to $MBD_MD_PRIVATE_REF_FILE when set."
         ),
     )
+    parser.add_argument(
+        "--checkpoint",
+        help="Override the model checkpoint/artifact for supported calculators",
+    )
     parser.add_argument("--systems", nargs="*", help="Subset of system names")
     parser.add_argument("--n-steps", type=int, default=80_000)
     parser.add_argument("--time-step-fs", type=float, default=0.25)
@@ -85,6 +89,7 @@ def main() -> int:
         choices=("float64", "float32"),
         help="Calculator float precision. default float64",
     )
+    parser.add_argument("--device", choices=("cpu", "cuda"))
     parser.add_argument(
         "--write-yaml", action="store_true", help="Write metrics to the model YAML"
     )
@@ -110,11 +115,13 @@ def main() -> int:
                 "out-dir": args.out_dir,
                 "ref-file": args.ref_file,
                 "private-ref-file": args.private_ref_file,
+                "checkpoint": args.checkpoint,
                 "n-steps": args.n_steps,
                 "time-step-fs": args.time_step_fs,
                 "record-interval": args.record_interval,
                 "seed": args.seed,
                 "dtype": args.dtype,
+                "device": args.device,
             },
             ("write-yaml", "dry-run"),
         )
@@ -136,7 +143,12 @@ def main() -> int:
     arch_dir = os.path.dirname(model.rel_path) if model else args.model
     out_dir = args.out_dir or f"{module_dir}/{arch_dir}/{today}-md-nvt"
 
-    calculator = load_calculator(args.model, dtype=args.dtype)
+    calculator = load_calculator(
+        args.model,
+        device=args.device,
+        dtype=args.dtype,
+        checkpoint=args.checkpoint,
+    )
     df_md = run_md_benchmark(
         calculator=calculator,
         model_key=args.model,
