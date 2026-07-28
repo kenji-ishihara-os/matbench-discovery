@@ -65,6 +65,60 @@ def _model_metadata(calculator: object) -> dict[str, object]:
     for field in fields:
         if hasattr(model, field):
             metadata[field] = _json_ready(getattr(model, field))
+    node_embedding = getattr(model, "node_embedding", None)
+    node_embedding_linear = getattr(node_embedding, "linear", None)
+    if node_embedding_linear is not None:
+        for field in ("irreps_in", "irreps_out"):
+            if hasattr(node_embedding_linear, field):
+                metadata[f"node_embedding.{field}"] = str(
+                    getattr(node_embedding_linear, field)
+                )
+    interactions = getattr(model, "interactions", None)
+    if isinstance(interactions, list | tuple) or hasattr(interactions, "__iter__"):
+        interaction_irreps: list[dict[str, str]] = []
+        for interaction in interactions:
+            linear = getattr(interaction, "linear", None)
+            interaction_irreps.append(
+                {
+                    field: str(getattr(linear, field))
+                    for field in ("irreps_in", "irreps_out")
+                    if linear is not None and hasattr(linear, field)
+                }
+            )
+        metadata["interaction_irreps"] = interaction_irreps
+    products = getattr(model, "products", None)
+    if isinstance(products, list | tuple) or hasattr(products, "__iter__"):
+        correlations: list[list[int]] = []
+        for product in products:
+            contractions = getattr(
+                getattr(product, "symmetric_contractions", None),
+                "contractions",
+                (),
+            )
+            correlations.append(
+                [
+                    int(contraction.correlation)
+                    for contraction in contractions
+                    if hasattr(contraction, "correlation")
+                ]
+            )
+        metadata["product_correlations"] = correlations
+    for field in ("pair_repulsion", "apply_cutoff"):
+        if hasattr(model, field):
+            metadata[field] = _json_ready(getattr(model, field))
+    pair_repulsion_fn = getattr(model, "pair_repulsion_fn", None)
+    if pair_repulsion_fn is not None:
+        metadata["pair_repulsion_class"] = (
+            f"{type(pair_repulsion_fn).__module__}."
+            f"{type(pair_repulsion_fn).__name__}"
+        )
+    scale_shift = getattr(model, "scale_shift", None)
+    if scale_shift is not None:
+        for field in ("scale", "shift"):
+            if hasattr(scale_shift, field):
+                metadata[f"scale_shift.{field}"] = _json_ready(
+                    getattr(scale_shift, field)
+                )
     atomic_energies_fn = getattr(model, "atomic_energies_fn", None)
     if atomic_energies_fn is not None:
         for field in ("atomic_energies", "heads"):

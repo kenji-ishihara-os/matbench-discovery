@@ -1,12 +1,12 @@
 # Official artifacts under the current evaluator
 
-- Generated: `2026-07-28T10:19:15.238564+00:00`
+- Generated: `2026-07-28T14:15:40.684580+00:00`
 - Result source: `official_artifact_current_evaluator`
 - Protocol source: `model_yaml`
 - Saved-metric parity, declared-artifact integrity, raw-ID coverage, analysis-eligible coverage, and finite-metric coverage are reported separately.
 - `not_verifiable` is not converted to pass or fail. In particular, a geo-opt analysis CSV can pass checksum/schema/finite validation while raw prediction and eligibility coverage remain unverifiable.
 
-| model | task | metric parity | completeness | strict | notes |
+| model | task | metric parity | strict evaluation coverage | strict | notes |
 |---|---|---:|---:|---:|---|
 | `mace-mp-0` | discovery | pass | fail | fail | missing IDs=38; unexpected IDs=0 |
 
