@@ -1,0 +1,6 @@
+{
+  "available": true,
+  "build_version": "12.6",
+  "cudnn_version": 90501,
+  "device_count": 2
+}

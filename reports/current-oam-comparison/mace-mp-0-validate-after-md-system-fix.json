@@ -1,0 +1,67 @@
+{
+  "checkpoint_sha256": "01bfe22100139f424713cf921144e5509cbe353d67aa9fa1be9c6e1e0ed35845",
+  "configuration": {
+    "checkpoint": "checkpoint.model",
+    "checkpoint_resolved": "/home/k-ishihara/matbench/reference-mace-mp-0/checkpoint.model",
+    "config_path": "/home/k-ishihara/matbench/reference-mace-mp-0/benchmark.toml",
+    "dependencies": [
+      "mace-torch==0.3.16",
+      "torch==2.9.1+cu126",
+      "cuequivariance==0.11.0",
+      "cuequivariance-torch==0.11.0",
+      "cuequivariance-ops-torch-cu12==0.10.0"
+    ],
+    "device": "cuda",
+    "dtype": "float64",
+    "head": null,
+    "logical_model_key": "current-mace-mp-0",
+    "model_dir": "/home/k-ishihara/matbench/reference-mace-mp-0",
+    "output_root": "/home/k-ishihara/matbench/mbd-runs",
+    "profile_model_key": "mace_mp_0",
+    "provenance": {
+      "checkpoint_source": "models/mace/mace-mp-0.yml checkpoint_url",
+      "runtime_policy": "current-compatible; historical YAML pins are read-only"
+    },
+    "runtime_python": "/home/k-ishihara/matbench/runtimes/current-mace-20260728/.venv/bin/python",
+    "schema_version": 1,
+    "tasks": {
+      "diatomics": {
+        "enabled": true,
+        "max_dist": 6.0,
+        "min_dist": 0.1,
+        "subset_max_z": 3,
+        "subset_n_points": 20
+      },
+      "discovery": {
+        "ase_optimizer": "FIRE",
+        "cell_filter": "FrechetCellFilter",
+        "enabled": true,
+        "max_force": 0.05,
+        "max_steps": 500,
+        "n_shards": 32
+      },
+      "kappa": {
+        "dry_run_size": 1,
+        "enabled": true,
+        "n_shards": 16,
+        "retry_failures": false
+      },
+      "md": {
+        "enabled": true,
+        "record_interval": 10,
+        "seed": 0,
+        "subset_n_steps": 200,
+        "subset_systems": [
+          "bulkAu_1500K_Kapil"
+        ],
+        "time_step_fs": 0.25
+      }
+    }
+  },
+  "historical_dependencies_injected": false,
+  "repository_commit": "b92906819c4d19a075a434dafe8e7e919152cc78",
+  "repository_dirty": true,
+  "runtime_profile_hash": "4a237ef2e608f0d9715cba234e9d27811484d101eb709aa917ac39249ed88c8d",
+  "runtime_python": "/home/k-ishihara/matbench/runtimes/current-mace-20260728/.venv/bin/python",
+  "status": "valid"
+}

@@ -1,0 +1,5 @@
+fairchem-core@a7300c58df683dc99cb48027d5bfd4c887486c48
+torch==2.7.1+cu126
+numpy==2.2.6
+scipy==1.16.1
+torch-geometric==2.8.0.post1

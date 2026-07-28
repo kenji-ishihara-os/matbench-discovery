@@ -1,0 +1,194 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-07-28T08:22:26Z",
+  "objective_status": "bounded_execution_complete_full_blocked",
+  "baseline": {
+    "upstream_commit": "21d9b1616442c3f97b30b6b1225d2c3742199112",
+    "upstream_commit_date": "2026-07-26T15:34:53+02:00",
+    "upstream_subject": "Accelerate TACE calculator with OEQ + AOTI and rerun its speed benchmarks (#382)"
+  },
+  "implementation": {
+    "branch": "codex/current-mace-oam-benchmark-20260728",
+    "port_commit": "b92906819c4d19a075a434dafe8e7e919152cc78",
+    "main_implementation_commit": "4765882a67341a66ea162543ae1f467b5cc414dd",
+    "implementation_commit": "0181b68c19cbc525b73325d4e7db2775531f6f8c",
+    "source_state_hash": "9b620d1593ffa7633be0cddc8c6b2f92456bc9f86ec3f80a65f3e33966780c64",
+    "preserved_original_commit": "4b39deb18640679973ff404e97531d9a70d093e2",
+    "preserved_patch": {
+      "path": "/home/k-ishihara/matbench/patches/local-mace-benchmark-before-current-port-20260728.patch",
+      "sha256": "563c059bc74106c9c19084d9c67f68d328d53a41f344bae09782a6d06aee5e4c"
+    }
+  },
+  "tests": {
+    "targeted": {
+      "passed": 157,
+      "failed": 0,
+      "duration_seconds": 33.25
+    },
+    "full": {
+      "passed": 1271,
+      "skipped": 1,
+      "failed": 0,
+      "duration_seconds": 139.83
+    },
+    "ruff_format": "pass",
+    "ruff_check": "pass",
+    "git_diff_check": "pass"
+  },
+  "runtime_profiles": {
+    "mace": {
+      "path": "runtime/runtime-profile.json",
+      "runtime_profile_hash": "576b89b270567a595f8b57be02957cd59637599a8875ec313022dc0262a1ef93",
+      "resolved_environment_hash": "b1f47997690d0e10b4323f894d6e0370b94fb17672283434600a03e76d134672",
+      "python": "3.12.3",
+      "torch": "2.9.1+cu126"
+    },
+    "equiformer_v3": {
+      "path": "runtime/equiformer-v3/runtime-profile.json",
+      "runtime_profile_hash": "b1755da259bfb807013602822c5b1dd563e09dcbfb68fb94843a53ffa6d0947e",
+      "resolved_environment_hash": "d984ce21f34cfda27ddca98c835f17f7c3beb1ae1788bebde5e0347de24f78e8",
+      "python": "3.11.15",
+      "torch": "2.7.1+cu126"
+    },
+    "fairchem_api_probe": {
+      "path": "runtime/fairchem-2.21-api-probe/runtime-profile.json",
+      "runtime_profile_hash": "0baff5af9c69e5fe906b2d884ef4f6dd342a9da26d08458d859a797a9788b200",
+      "resolved_environment_hash": "1870cfa81127e248f95e8b93d591c6848b64909fb695d9079f839a071e3129e4",
+      "python": "3.12.3",
+      "torch": "2.8.0+cu126"
+    }
+  },
+  "checkpoints": {
+    "mace-mp-0": {
+      "path": "/home/k-ishihara/matbench/reference-mace-mp-0/checkpoint.model",
+      "size_bytes": 44422970,
+      "sha256": "01bfe22100139f424713cf921144e5509cbe353d67aa9fa1be9c6e1e0ed35845",
+      "cpu_contract": "pass",
+      "cuda_contract": "pass"
+    },
+    "mace-mpa-0": {
+      "path": "/home/k-ishihara/matbench/reference-mace-mpa-0/checkpoint.model",
+      "size_bytes": 79462305,
+      "sha256": "75428afe3a1d7d8062e19bcaabd5c433623cabf308242ec9fb493e38604fb638",
+      "cpu_contract": "pass",
+      "cuda_contract": "pass"
+    },
+    "equiformer-v3-oam": {
+      "path": "/home/k-ishihara/matbench/oam-checkpoints/equiformer-v3-oam/omat24-mptrj-salex_gradient.pt",
+      "size_bytes": 486243861,
+      "sha256": "429ccded98163122e7ba588d78e2441653f37f3e091e106c432807fe373c8f98",
+      "cpu_contract": "pass",
+      "cuda_contract": "pass"
+    },
+    "custom-mace": {
+      "status": "blocked_missing_checkpoint_and_training_provenance"
+    }
+  },
+  "executions": {
+    "mace-mp-0": {
+      "dry_run": {
+        "status": "completed",
+        "run_dir": "/home/k-ishihara/matbench/mbd-runs/current-mace-mp-0-dry-run-20260728-v2",
+        "successful_commands": 6
+      },
+      "subset": {
+        "status": "completed",
+        "run_dir": "/home/k-ishihara/matbench/mbd-runs/current-mace-mp-0-subset-20260728-v2",
+        "successful_commands": 6,
+        "source_state_hash": "539dd3e5bdc7136a1f2dbe8f4f6204ea591cd3572d6414fb1e4b1b903058ea6f"
+      },
+      "full": {
+        "status": "planned_not_submitted",
+        "run_dir": "/home/k-ishihara/matbench/mbd-runs/current-mace-mp-0-full-plan-20260728-v3",
+        "scripts": 8,
+        "job_ids": []
+      }
+    },
+    "mace-mpa-0": {
+      "dry_run": {
+        "status": "completed",
+        "run_dir": "/home/k-ishihara/matbench/mbd-runs/current-mace-mpa-0-dry-run-20260728-v1",
+        "successful_commands": 6
+      },
+      "subset": {
+        "status": "completed",
+        "run_dir": "/home/k-ishihara/matbench/mbd-runs/current-mace-mpa-0-subset-20260728-v2",
+        "successful_commands": 6,
+        "source_state_hash": "539dd3e5bdc7136a1f2dbe8f4f6204ea591cd3572d6414fb1e4b1b903058ea6f"
+      },
+      "full": {
+        "status": "planned_not_submitted",
+        "run_dir": "/home/k-ishihara/matbench/mbd-runs/current-mace-mpa-0-full-plan-20260728-v3",
+        "scripts": 8,
+        "job_ids": []
+      }
+    },
+    "equiformer-v3-oam": {
+      "discovery_dry_run": {
+        "status": "completed",
+        "run_dir": "/home/k-ishihara/matbench/mbd-runs/current-equiformer-v3-oam-discovery-dry-run-20260728-v2",
+        "records": 4,
+        "failed_records": 0
+      }
+    },
+    "esen-30m-oam": {
+      "status": "current_runtime_blocked",
+      "blockers": [
+        "checkpoint URL returned HTTP 401 without a token",
+        "fairchem-core 2.21.0 removed fairchem.core.OCPCalculator"
+      ]
+    },
+    "eqv2-m-omat-salex-mp": {
+      "status": "current_runtime_blocked",
+      "blockers": [
+        "checkpoint URL returned HTTP 401 without a token",
+        "fairchem-core 2.21.0 removed fairchem.core.OCPCalculator"
+      ]
+    }
+  },
+  "controlled_protocol_hash": "36c1a66970c2deb8a76b0a2147da83940b996266732c7f4d3f9e25d7c336033f",
+  "artifact_evaluation": {
+    "result_source": "official_artifact_current_evaluator",
+    "models": 7,
+    "metric_rows": 592,
+    "metric_parity": "pass",
+    "artifact_completeness": "fail",
+    "strict_overall": "fail",
+    "sole_completeness_failure": {
+      "model": "mace-mp-0",
+      "task": "discovery",
+      "canonical_ids": 256963,
+      "actual_ids": 256925,
+      "missing_ids": 38,
+      "unexpected_ids": 0
+    }
+  },
+  "energy_reference_audit": {
+    "reference_models_status": "pass",
+    "custom_mace_status": "blocked_missing_checkpoint_and_training_provenance"
+  },
+  "resource_gate": {
+    "disk_free": "about 1.5 TiB",
+    "scheduler_commands_available": false,
+    "scheduler_limits_known": false,
+    "full_gate": "blocked",
+    "submitted_job_ids": []
+  },
+  "report_artifacts": {
+    "artifact_metrics_current_eval.csv": "70d3d2438ab9411734386e1cb9be54cb28ed0769a5d9c2a0ea0af5ce784ae016",
+    "artifact_validation.json": "65c273d3b8ad464b4291c386203e06b94271b2a2f721b8e31a2b968a2bfd7aea",
+    "current_runtime_rerun_metrics.csv": "3555d1db0376652085a2c8ef64c9ca98d3a2d7d51e589bab6301948c50ea8165",
+    "controlled_mace_metrics.csv": "3555d1db0376652085a2c8ef64c9ca98d3a2d7d51e589bab6301948c50ea8165",
+    "resource-estimates.csv": "23dbf5d97329caef6204c5b1632e15adca6fa1ca80dc7c6b8b7007b2615b53a6",
+    "energy-reference-audit.json": "68bc153a5028d14fec50816c5f9fd2e6f15adcc65cec3dce0f901b916ad2dbf7"
+  },
+  "external_actions": {
+    "full_jobs_submitted": false,
+    "git_push": false,
+    "pull_request": false,
+    "release": false,
+    "figshare_upload": false,
+    "leaderboard_submission": false,
+    "official_model_yaml_write": false
+  }
+}

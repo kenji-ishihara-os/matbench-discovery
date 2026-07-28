@@ -1,0 +1,28 @@
+{
+  "cuda_available": true,
+  "cuda_build_version": "12.6",
+  "cuda_device_count": 2,
+  "cudnn_version": 90501,
+  "devices": [
+    {
+      "capability": [
+        8,
+        0
+      ],
+      "index": 0,
+      "name": "NVIDIA A100 80GB PCIe",
+      "total_memory_bytes": 85097971712
+    },
+    {
+      "capability": [
+        8,
+        0
+      ],
+      "index": 1,
+      "name": "NVIDIA A100 80GB PCIe",
+      "total_memory_bytes": 85097971712
+    }
+  ],
+  "installed": true,
+  "version": "2.7.1+cu126"
+}

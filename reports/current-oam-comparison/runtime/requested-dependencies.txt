@@ -1,0 +1,5 @@
+mace-torch==0.3.16
+torch==2.9.1+cu126
+cuequivariance==0.11.0
+cuequivariance-torch==0.11.0
+cuequivariance-ops-torch-cu12==0.10.0

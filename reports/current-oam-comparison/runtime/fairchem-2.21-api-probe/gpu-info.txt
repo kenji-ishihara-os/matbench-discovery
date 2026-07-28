@@ -1,0 +1,20 @@
+[
+  {
+    "capability": [
+      8,
+      0
+    ],
+    "index": 0,
+    "name": "NVIDIA A100 80GB PCIe",
+    "total_memory_bytes": 85097971712
+  },
+  {
+    "capability": [
+      8,
+      0
+    ],
+    "index": 1,
+    "name": "NVIDIA A100 80GB PCIe",
+    "total_memory_bytes": 85097971712
+  }
+]
