@@ -253,13 +253,19 @@ def evaluate_diatomics(
     per_element = drop_metric_exclusions(profile_model_key, per_element)
     metrics = diatomics.summarize_diatomic_metrics(per_element)
     n_curves = len(curves.homo_nuclear)
-    selected_formulas = sorted(map(str, curves.homo_nuclear))
     from ase.data import atomic_numbers
 
+    selected_elements = sorted(
+        map(str, curves.homo_nuclear),
+        key=lambda value: atomic_numbers[value.split("-", maxsplit=1)[0]],
+    )
+    selected_formulas = [
+        value if "-" in value else f"{value}-{value}" for value in selected_elements
+    ]
     selected_atomic_numbers = sorted(
         {
-            atomic_numbers[formula.split("-", maxsplit=1)[0]]
-            for formula in selected_formulas
+            atomic_numbers[value.split("-", maxsplit=1)[0]]
+            for value in selected_elements
         }
     )
     distances = raw.get("distances")
