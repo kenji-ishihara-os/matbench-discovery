@@ -33,7 +33,10 @@ INVENTORY_COLUMNS: Final = (
     "md_status",
     "diatomics_status",
     "artifact_dates",
-    "missing_predictions",
+    "canonical_ids_absent",
+    "present_but_evaluator_masked",
+    "evaluator_missing_predictions",
+    "discovery_coverage_verifiability",
     "oam_candidate",
     "model_card",
 )
@@ -155,7 +158,12 @@ def inventory_row(
         "checkpoint_url_present": bool(card.get("checkpoint_url")),
         "historical_environment": _json(historical_environment),
         "artifact_dates": _json(_artifact_dates(blocks)),
-        "missing_predictions": _discovery_missing_predictions(card),
+        # Model YAML stores only evaluator-level missing_preds. It cannot establish
+        # whether rows were absent from the raw artifact or present then masked.
+        "canonical_ids_absent": None,
+        "present_but_evaluator_masked": None,
+        "evaluator_missing_predictions": _discovery_missing_predictions(card),
+        "discovery_coverage_verifiability": "requires_artifact_id_audit",
         "oam_candidate": is_oam_candidate(card),
         "model_card": path.relative_to(repo_root).as_posix(),
     }
@@ -226,7 +234,16 @@ def _coverage_rows(rows: list[dict[str, object]]) -> list[dict[str, object]]:
                 "calculator_registered": row["calculator_registered"],
                 **task_values,
                 "artifact_task_count": sum(task_values.values()),
-                "missing_predictions": row["missing_predictions"],
+                "canonical_ids_absent": row["canonical_ids_absent"],
+                "present_but_evaluator_masked": row[
+                    "present_but_evaluator_masked"
+                ],
+                "evaluator_missing_predictions": row[
+                    "evaluator_missing_predictions"
+                ],
+                "discovery_coverage_verifiability": row[
+                    "discovery_coverage_verifiability"
+                ],
             }
         )
     return output
@@ -359,7 +376,10 @@ def write_inventory_reports(
         "calculator_registered",
         *TASK_NAMES,
         "artifact_task_count",
-        "missing_predictions",
+        "canonical_ids_absent",
+        "present_but_evaluator_masked",
+        "evaluator_missing_predictions",
+        "discovery_coverage_verifiability",
     )
     _write_csv(out / "task-coverage.csv", coverage, coverage_fields)
     out.mkdir(parents=True, exist_ok=True)

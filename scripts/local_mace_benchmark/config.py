@@ -24,6 +24,18 @@ CHECKPOINT_SUFFIXES: Final = frozenset({".model", ".pt", ".pth", ".ckpt"})
 LOGICAL_MODEL_KEY_PATTERN: Final = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 MAX_SUBSET_MD_STEPS: Final = 4_000
 MAX_SUBSET_DIATOMIC_Z: Final = 20
+ENERGY_GATE_KEYS: Final = (
+    "pass_force_stress",
+    "pass_relative_energy",
+    "pass_absolute_total_energy",
+    "pass_mp_formation_energy",
+)
+TASK_ENERGY_GATES: Final = {
+    "discovery": ("pass_mp_formation_energy",),
+    "kappa": ("pass_force_stress",),
+    "md": ("pass_force_stress", "pass_absolute_total_energy"),
+    "diatomics": ("pass_relative_energy",),
+}
 
 _ROOT_KEYS: Final = frozenset(
     {
@@ -38,6 +50,7 @@ _ROOT_KEYS: Final = frozenset(
         "dependencies",
         "output_root",
         "provenance",
+        "energy_gates",
         "tasks",
     }
 )
@@ -95,6 +108,7 @@ class BenchmarkConfig:
     runtime_python: Path
     dependencies: tuple[str, ...]
     provenance: dict[str, str | int | float | bool | list[str]]
+    energy_gates: dict[str, bool]
     tasks: dict[str, dict[str, object]]
     output_root: Path
 
@@ -113,6 +127,16 @@ class BenchmarkConfig:
             raise KeyError(task)
         return self.tasks.get(task, {})
 
+    def failed_energy_gates(self, task: str) -> tuple[str, ...]:
+        """Return task-specific energy gates that lack positive evidence."""
+        if task not in TASK_NAMES:
+            raise KeyError(task)
+        return tuple(
+            gate
+            for gate in TASK_ENERGY_GATES[task]
+            if self.energy_gates.get(gate) is not True
+        )
+
     def as_manifest_dict(self) -> dict[str, object]:
         """Return strict-JSON-compatible effective configuration data."""
         return {
@@ -129,6 +153,7 @@ class BenchmarkConfig:
             "runtime_python": str(self.runtime_python),
             "dependencies": list(self.dependencies),
             "provenance": self.provenance,
+            "energy_gates": self.energy_gates,
             "tasks": self.tasks,
             "output_root": str(self.output_root),
         }
@@ -318,6 +343,37 @@ def _validate_provenance(
     return validated
 
 
+def _validate_energy_gates(raw: object) -> dict[str, bool]:
+    table = _expect_mapping(raw, "energy_gates")
+    if unknown := set(table) - set(ENERGY_GATE_KEYS):
+        raise ConfigError(f"Unknown energy_gates keys: {sorted(unknown)}")
+    validated: dict[str, bool] = {}
+    for key in ENERGY_GATE_KEYS:
+        value = table.get(key, False)
+        if not isinstance(value, bool):
+            raise ConfigError(f"energy_gates.{key} must be true or false")
+        validated[key] = value
+    return validated
+
+
+def require_task_energy_gates(config: BenchmarkConfig) -> None:
+    """Block benchmark execution until every enabled task's energy gate passes."""
+    failures = {
+        task: config.failed_energy_gates(task)
+        for task in config.enabled_tasks
+        if config.failed_energy_gates(task)
+    }
+    if failures:
+        rendered = ", ".join(
+            f"{task}={list(gates)}" for task, gates in failures.items()
+        )
+        raise ConfigError(
+            "Task-specific energy validation gates are not satisfied: "
+            f"{rendered}. A true value is an evidence-backed assertion, not a "
+            "request to fit an offset on benchmark labels."
+        )
+
+
 def load_benchmark_config(
     model_dir: str | Path,
     *,
@@ -440,6 +496,7 @@ def load_benchmark_config(
     output_root = output_root.resolve()
 
     provenance = _validate_provenance(raw.get("provenance", {}))
+    energy_gates = _validate_energy_gates(raw.get("energy_gates", {}))
     return BenchmarkConfig(
         model_dir=resolved_model_dir,
         config_path=config_path,
@@ -453,6 +510,7 @@ def load_benchmark_config(
         runtime_python=runtime_python,
         dependencies=tuple(dependencies),
         provenance=provenance,
+        energy_gates=energy_gates,
         tasks=tasks,
         output_root=output_root,
     )
@@ -490,6 +548,11 @@ def render_effective_config(config: BenchmarkConfig) -> str:
             f"{key} = {_toml_value(value)}"
             for key, value in sorted(config.provenance.items())
         )
+    lines.extend(("", "[energy_gates]"))
+    lines.extend(
+        f"{key} = {_toml_value(config.energy_gates[key])}"
+        for key in ENERGY_GATE_KEYS
+    )
     for task in TASK_NAMES:
         if task not in config.tasks:
             continue

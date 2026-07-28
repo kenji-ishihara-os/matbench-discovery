@@ -18,6 +18,13 @@ output_root = "/home/k-ishihara/matbench/mbd-runs"
 [provenance]
 checkpoint_source = "models/mace/mace-mpa-0.yml checkpoint_url"
 runtime_policy = "current-compatible; historical YAML pins are read-only"
+energy_gate_evidence = "official MBD model card/artifacts plus calculator and energy-reference audits"
+
+[energy_gates]
+pass_force_stress = true
+pass_relative_energy = true
+pass_absolute_total_energy = true
+pass_mp_formation_energy = true
 
 [tasks.discovery]
 n_shards = 32

@@ -25,6 +25,12 @@ output_root = "../runs"
 [provenance]
 training_commit = "abc123"
 
+[energy_gates]
+pass_force_stress = true
+pass_relative_energy = true
+pass_absolute_total_energy = true
+pass_mp_formation_energy = true
+
 [tasks.discovery]
 n_shards = 2
 max_steps = 5

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -64,38 +65,85 @@ def evaluate_discovery(task_dir: Path, *, full_coverage: bool) -> dict[str, obje
     metric_reference, model_predictions, subset_indices = (
         discovery.prepare_model_predictions(df_wbm, predictions)
     )
-    metrics_by_subset = discovery.calc_discovery_metrics(
-        metric_reference,
-        model_predictions,
-        subset_indices=subset_indices,
-        uniq_proto_prevalence=discovery.wbm_uniq_proto_prevalence(),
-    )
-    metrics = {
-        str(subset): {
-            **{
-                key: (
-                    int(value)
-                    if key in {"TP", "FP", "TN", "FN"}
-                    else round(float(value), 3)
-                )
-                for key, value in values.items()
-            },
-            str(MbdKey.missing_preds): int(
-                model_predictions.reindex(subset_indices[subset]).isna().sum()
-            ),
+    evaluator_missing = model_predictions.isna()
+    evaluator_missing_ids = set(map(str, model_predictions.index[evaluator_missing]))
+    canonical_absent_ids = expected_ids - actual_ids
+    present_but_evaluator_masked_ids = evaluator_missing_ids - canonical_absent_ids
+    n_expected = len(expected_ids)
+    n_present = len(expected_ids & actual_ids)
+    n_finite = int((~evaluator_missing).sum())
+    valid_for_ranking = bool(full_coverage and coverage_exact)
+    if valid_for_ranking:
+        metrics_by_subset = discovery.calc_discovery_metrics(
+            metric_reference,
+            model_predictions,
+            subset_indices=subset_indices,
+            uniq_proto_prevalence=discovery.wbm_uniq_proto_prevalence(),
+        )
+        metrics = {
+            str(subset): {
+                **{
+                    key: (
+                        int(value)
+                        if key in {"TP", "FP", "TN", "FN"}
+                        else round(float(value), 3)
+                    )
+                    for key, value in values.items()
+                },
+                str(MbdKey.missing_preds): int(
+                    model_predictions.reindex(subset_indices[subset]).isna().sum()
+                ),
+            }
+            for subset, values in metrics_by_subset.items()
         }
-        for subset, values in metrics_by_subset.items()
-    }
+        metric_validity = "official_evaluator"
+    else:
+        each_true = metric_reference.loc[~evaluator_missing, MbdKey.each_true]
+        each_pred = (
+            each_true
+            + model_predictions.loc[~evaluator_missing]
+            - metric_reference.loc[~evaluator_missing, MbdKey.e_form_dft]
+        )
+        diagnostic = discovery.stable_metrics(each_true, each_pred, fillna=False)
+        metrics = {
+            f"subset_{n_finite}": {
+                key: (
+                    round(float(diagnostic[key]), 3)
+                    if math.isfinite(float(diagnostic[key]))
+                    else None
+                )
+                for key in ("MAE", "RMSE", "R2")
+            }
+        }
+        metric_validity = "diagnostic_only"
     return {
-        "status": (
-            "complete" if full_coverage and coverage_exact else "bounded_or_incomplete"
-        ),
+        "status": "complete" if valid_for_ranking else "bounded_or_incomplete",
+        "valid_for_ranking": valid_for_ranking,
+        "metric_validity": metric_validity,
         "coverage": {
-            "expected_ids": len(expected_ids),
-            "actual_ids": len(actual_ids),
+            "n_expected": n_expected,
+            "n_present": n_present,
+            "n_finite": n_finite,
+            "present_fraction": n_present / n_expected,
+            "finite_fraction": n_finite / n_expected,
             "exact_id_set": coverage_exact,
-            "missing_ids": len(expected_ids - actual_ids),
-            "unexpected_ids": len(actual_ids - expected_ids),
+            "canonical_absent_count": len(canonical_absent_ids),
+            "present_but_evaluator_masked_count": len(
+                present_but_evaluator_masked_ids
+            ),
+            "evaluator_missing_count": len(evaluator_missing_ids),
+            "unexpected_count": len(actual_ids - expected_ids),
+            "selected_ids": list(map(str, predictions.index)),
+            "classification_policy": (
+                "Canonical classification metrics are emitted only for a full-mode "
+                "artifact with the exact canonical ID set. The official evaluator "
+                "maps absent/NaN values to unstable; such outcomes are evaluator-"
+                "imputed, not model predictions."
+            ),
+            "regression_policy": (
+                "Bounded artifacts emit only subset_N MAE/RMSE/R2 diagnostics over "
+                "finite rows and are invalid for ranking."
+            ),
         },
         "artifact": _artifact(path),
         "metrics": metrics,

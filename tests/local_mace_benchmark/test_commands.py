@@ -7,7 +7,11 @@ from pathlib import Path
 
 from scripts.local_mace_benchmark.commands import build_commands
 from scripts.local_mace_benchmark.config import load_benchmark_config
-from scripts.local_mace_benchmark.slurm import render_slurm_scripts
+from scripts.local_mace_benchmark.slurm import (
+    full_gate_template,
+    render_slurm_scripts,
+    slurm_dag,
+)
 
 
 def test_dry_run_commands_use_only_shared_runners(model_dir: Path) -> None:
@@ -90,3 +94,9 @@ def test_slurm_generation_never_submits_or_writes_yaml(model_dir: Path) -> None:
     assert "--n-shards 3" in scripts["kappa-merge.sh"]
     assert "#SBATCH --array=0-16" in scripts["md-array.sh"]
     assert "#SBATCH --array=0-91" in scripts["diatomics-array.sh"]
+    dag = slurm_dag(config)
+    assert dag["submission_authorized"] is False
+    assert all(edge["dependency"] == "afterok" for edge in dag["edges"])
+    gate = full_gate_template(config)
+    assert gate["schema_version"] == 2
+    assert gate["authorize_full_execution"] is False

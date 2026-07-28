@@ -10,9 +10,12 @@ from pathlib import Path
 from typing import Final
 
 from matbench_discovery.enums import Model
+from matbench_discovery.phonons.pipeline import atomic_write_json
+from scripts.local_mace_benchmark.provenance import sha256_file, utc_now
 from scripts.local_mace_benchmark.runtime import canonical_hash
 
 RESULT_SOURCE: Final = "current_runtime_rerun"
+CONTROLLED_MACE_KEYS: Final = frozenset({"mace-mp-0", "mace-mpa-0"})
 FIELDS: Final = (
     "model_key",
     "task",
@@ -20,15 +23,30 @@ FIELDS: Final = (
     "value",
     "task_status",
     "coverage_scope",
+    "comparison_scope",
+    "derived_from_sha256",
     "result_source",
     "run_id",
     "run_mode",
     "checkpoint_sha256",
     "runtime_profile_hash",
+    "base_environment_hash",
+    "model_runtime_profile_hash",
+    "run_identity_hash",
     "resolved_environment_hash",
+    "repository_commit",
+    "source_state_hash",
     "hardware",
     "dtype",
     "protocol_hash",
+    "n_expected",
+    "n_present",
+    "n_finite",
+    "coverage_fraction",
+    "selected_ids",
+    "valid_for_ranking",
+    "metric_validity",
+    "md_seed",
 )
 
 
@@ -84,6 +102,33 @@ def _environment_hash(runtime: Mapping[str, object]) -> str:
     return canonical_hash(inspected)
 
 
+def _metric_values(
+    task: str,
+    result: Mapping[str, object],
+    *,
+    mode: object,
+) -> list[tuple[str, object]]:
+    """Suppress misleading canonical metrics for bounded Discovery artifacts."""
+    metrics = result.get("metrics")
+    if not isinstance(metrics, Mapping) or not metrics:
+        return [("__status__", result.get("status"))]
+    if task != "discovery" or mode == "full":
+        return _flatten(metrics)
+
+    coverage = result.get("coverage")
+    coverage = coverage if isinstance(coverage, Mapping) else {}
+    n_finite = coverage.get(
+        "n_finite", coverage.get("actual_ids", coverage.get("n_present", "unknown"))
+    )
+    output: list[tuple[str, object]] = []
+    for path, value in _flatten(metrics):
+        metric_name = path.rsplit(".", maxsplit=1)[-1]
+        if metric_name not in {"MAE", "RMSE", "R2"}:
+            continue
+        output.append((f"subset_{n_finite}.{metric_name}", value))
+    return output or [("__status__", result.get("status"))]
+
+
 def _run_rows(model_key: str, run_dir: Path) -> tuple[list[dict[str, object]], str]:
     manifest = _read_json(run_dir / "manifest.json")
     summary = _read_json(run_dir / "summary.json")
@@ -105,6 +150,20 @@ def _run_rows(model_key: str, run_dir: Path) -> tuple[list[dict[str, object]], s
         else "unknown"
     )
     protocol_hash = canonical_hash(controlled_protocol(manifest))
+    base_environment_hash = _environment_hash(runtime)
+    repository = manifest.get("repository")
+    repository = repository if isinstance(repository, Mapping) else {}
+    source_state_hash = repository.get("source_state_hash")
+    run_identity_hash = canonical_hash(
+        {
+            "repository_commit": repository.get("commit"),
+            "source_state_hash": source_state_hash,
+            "checkpoint_sha256": checkpoint.get("sha256"),
+            "configuration": configuration,
+            "runtime_profile_hash": runtime.get("runtime_profile_hash"),
+            "mode": manifest.get("mode"),
+        }
+    )
     tasks = summary.get("tasks")
     if not isinstance(tasks, Mapping):
         raise TypeError("summary.tasks must be a mapping")
@@ -112,11 +171,39 @@ def _run_rows(model_key: str, run_dir: Path) -> tuple[list[dict[str, object]], s
     for task, raw_result in tasks.items():
         if not isinstance(raw_result, Mapping):
             continue
-        metrics = raw_result.get("metrics")
-        values = (
-            _flatten(metrics)
-            if isinstance(metrics, Mapping) and metrics
-            else [("__status__", raw_result.get("status"))]
+        coverage = raw_result.get("coverage")
+        coverage = coverage if isinstance(coverage, Mapping) else {}
+        n_expected = coverage.get(
+            "n_expected", coverage.get("expected_ids", coverage.get("expected_systems"))
+        )
+        n_present = coverage.get(
+            "n_present", coverage.get("actual_ids", coverage.get("actual_systems"))
+        )
+        n_finite = coverage.get("n_finite", n_present)
+        coverage_fraction = (
+            float(n_finite) / float(n_expected)
+            if isinstance(n_finite, int | float)
+            and isinstance(n_expected, int | float)
+            and n_expected
+            else None
+        )
+        selected_ids = coverage.get(
+            "selected_ids", coverage.get("system_names", [])
+        )
+        values = _metric_values(task, raw_result, mode=manifest.get("mode"))
+        tasks_config = configuration.get("tasks")
+        md_config = (
+            tasks_config.get("md") if isinstance(tasks_config, Mapping) else None
+        )
+        md_seed = md_config.get("seed") if isinstance(md_config, Mapping) else None
+        valid_for_ranking = raw_result.get(
+            "valid_for_ranking",
+            manifest.get("mode") == "full"
+            and raw_result.get("status") == "complete",
+        )
+        metric_validity = raw_result.get(
+            "metric_validity",
+            "official_evaluator" if valid_for_ranking else "diagnostic_only",
         )
         for metric_path, value in values:
             rows.append(
@@ -129,15 +216,36 @@ def _run_rows(model_key: str, run_dir: Path) -> tuple[list[dict[str, object]], s
                     "coverage_scope": (
                         "full" if manifest.get("mode") == "full" else "bounded"
                     ),
+                    "comparison_scope": "all_current_runtime",
+                    "derived_from_sha256": "",
                     "result_source": RESULT_SOURCE,
                     "run_id": manifest.get("run_id"),
                     "run_mode": manifest.get("mode"),
                     "checkpoint_sha256": checkpoint.get("sha256"),
                     "runtime_profile_hash": runtime.get("runtime_profile_hash"),
-                    "resolved_environment_hash": _environment_hash(runtime),
+                    "base_environment_hash": base_environment_hash,
+                    "model_runtime_profile_hash": runtime.get(
+                        "runtime_profile_hash"
+                    ),
+                    "run_identity_hash": run_identity_hash,
+                    "resolved_environment_hash": base_environment_hash,
+                    "repository_commit": repository.get("commit"),
+                    "source_state_hash": source_state_hash,
                     "hardware": hardware,
                     "dtype": configuration.get("dtype"),
                     "protocol_hash": protocol_hash,
+                    "n_expected": n_expected,
+                    "n_present": n_present,
+                    "n_finite": n_finite,
+                    "coverage_fraction": coverage_fraction,
+                    "selected_ids": json.dumps(
+                        selected_ids,
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    ),
+                    "valid_for_ranking": valid_for_ranking,
+                    "metric_validity": metric_validity,
+                    "md_seed": md_seed,
                 }
             )
     return rows, protocol_hash
@@ -164,18 +272,53 @@ def build_run_comparisons(
         all_rows.extend(rows)
         protocol_hashes[model_key] = protocol_hash
     output = Path(output_dir).resolve()
-    _write_csv(output / "current_runtime_rerun_metrics.csv", all_rows)
-    controlled_equal = len(set(protocol_hashes.values())) <= 1
-    _write_csv(
-        output / "controlled_mace_metrics.csv",
-        all_rows if controlled_equal else [],
+    current_path = output / "current_runtime_rerun_metrics.csv"
+    _write_csv(current_path, all_rows)
+    current_sha256 = sha256_file(current_path)
+    controlled_model_keys = set(runs) & CONTROLLED_MACE_KEYS
+    controlled_equal = (
+        len(controlled_model_keys) >= 2
+        and len({protocol_hashes[key] for key in controlled_model_keys}) == 1
     )
-    return {
+    controlled_rows = [
+        {
+            **row,
+            "comparison_scope": "controlled_mace",
+            "derived_from_sha256": current_sha256,
+        }
+        for row in all_rows
+        if row["model_key"] in controlled_model_keys
+    ]
+    controlled_path = output / "controlled_mace_metrics.csv"
+    _write_csv(
+        controlled_path,
+        controlled_rows if controlled_equal else [],
+    )
+    result = {
+        "schema_version": 1,
+        "generated_at": utc_now(),
         "models": sorted(runs),
         "rows": len(all_rows),
+        "controlled_rows": len(controlled_rows) if controlled_equal else 0,
         "controlled_protocol_equal": controlled_equal,
         "protocol_hashes": protocol_hashes,
+        "current_runtime_csv_sha256": current_sha256,
+        "controlled_mace_csv_sha256": sha256_file(controlled_path),
+        "controlled_derived_from_sha256": current_sha256,
+        "hash_hierarchy": {
+            "base_environment_hash": (
+                "Resolved current Python/package/hardware environment."
+            ),
+            "model_runtime_profile_hash": (
+                "Model-specific runtime plus source/protocol identity."
+            ),
+            "run_identity_hash": (
+                "Source state, checkpoint, effective config, runtime profile, and mode."
+            ),
+        },
     }
+    atomic_write_json(str(output / "run_comparison.json"), result)
+    return result
 
 
 def main(raw_args: list[str] | None = None) -> int:

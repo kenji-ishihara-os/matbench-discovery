@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from matbench_discovery.data import file_ref_name, file_ref_url
-from matbench_discovery.enums import MbdKey, Model
+from matbench_discovery.enums import MbdKey, Model, TestSubset
 from matbench_discovery.phonons.pipeline import atomic_write_json
 from matbench_discovery.remote.fetch import maybe_auto_download_file
 from scripts.local_mace_benchmark.provenance import sha256_file, utc_now
@@ -31,6 +31,19 @@ DIATOMIC_METADATA_KEYS: Final = frozenset(
         "excluded_formula_reasons",
     }
 )
+COMPLETENESS_STATUSES: Final = frozenset({"pass", "fail", "not_verifiable"})
+
+
+def aggregate_completeness(statuses: object) -> str:
+    """Aggregate completeness without collapsing unknown coverage into failure."""
+    values = tuple(map(str, statuses))
+    if any(value not in COMPLETENESS_STATUSES for value in values):
+        raise ValueError(f"Invalid completeness statuses: {values}")
+    if "fail" in values:
+        return "fail"
+    if "not_verifiable" in values:
+        return "not_verifiable"
+    return "pass"
 
 
 def _md5(path: Path) -> str:
@@ -141,24 +154,25 @@ def _compare_mapping(
 def _strict_result(
     comparison: dict[str, object],
     *,
-    completeness_pass: bool,
+    completeness_status: str,
     completeness_details: dict[str, object],
     **values: object,
 ) -> dict[str, object]:
     """Keep saved-metric parity independent from artifact completeness."""
+    if completeness_status not in COMPLETENESS_STATUSES:
+        raise ValueError(f"Invalid completeness status: {completeness_status}")
     metric_parity = str(comparison["status"])
-    artifact_completeness = "pass" if completeness_pass else "fail"
     strict_overall = (
-        "pass"
-        if metric_parity == "pass" and artifact_completeness == "pass"
-        else "fail"
+        "fail"
+        if metric_parity == "fail" or completeness_status == "fail"
+        else completeness_status
     )
     return {
         **comparison,
         **values,
         "status": strict_overall,
         "metric_parity": metric_parity,
-        "artifact_completeness": artifact_completeness,
+        "artifact_completeness": completeness_status,
         "strict_overall": strict_overall,
         "completeness_details": completeness_details,
     }
@@ -178,9 +192,6 @@ def _discovery(model: Model, *, atol: float) -> dict[str, object]:
     if ids.isna().any() or ids.duplicated().any():
         raise ValueError("Discovery artifact has null or duplicate material IDs")
     predictions = predictions_frame.set_index("material_id")["e_form_per_atom"]
-    finite_values = bool(
-        np.isfinite(pd.to_numeric(predictions, errors="coerce").to_numpy()).all()
-    )
     expected_ids = set(map(str, df_wbm.index))
     actual_ids = set(map(str, predictions.index))
     missing_ids = sorted(expected_ids - actual_ids)
@@ -216,26 +227,112 @@ def _discovery(model: Model, *, atol: float) -> dict[str, object]:
         if subset != "pred_file" and isinstance(values, dict)
     }
     comparison = _compare_mapping(expected, actual, atol=atol)
+    full_index = subsets[TestSubset.full_test_set]
+    full_true = reference.loc[full_index, MbdKey.each_true]
+    full_pred = (
+        full_true
+        + aligned.loc[full_index]
+        - reference.loc[full_index, MbdKey.e_form_dft]
+    )
+    evaluator_missing_mask = aligned.loc[full_index].isna()
+    evaluator_missing_ids = list(map(str, full_index[evaluator_missing_mask]))
+    missing_id_set = set(missing_ids)
+    present_but_evaluator_masked_ids = sorted(
+        set(evaluator_missing_ids) - missing_id_set
+    )
+    complete_case_metrics = discovery.stable_metrics(
+        full_true.loc[~evaluator_missing_mask],
+        full_pred.loc[~evaluator_missing_mask],
+        fillna=False,
+    )
+    official_metrics = raw_metrics[TestSubset.full_test_set]
+    from matbench_discovery import STABILITY_THRESHOLD
+
+    imputed_true_stable = int(
+        (full_true.loc[evaluator_missing_mask] <= STABILITY_THRESHOLD).sum()
+    )
+    imputed_true_unstable = int(
+        (full_true.loc[evaluator_missing_mask] > STABILITY_THRESHOLD).sum()
+    )
+    n_expected = len(expected_ids)
+    n_present = len(expected_ids & actual_ids)
+    n_finite = int((~evaluator_missing_mask).sum())
+    raw_prediction_values = pd.to_numeric(predictions, errors="coerce")
+    raw_finite = bool(np.isfinite(raw_prediction_values.to_numpy()).all())
+    classification_policy = (
+        "The official evaluator reindexes predictions to canonical IDs and maps "
+        "absent/NaN predictions to the unstable class for classification only. "
+        "Those outcomes are evaluator-imputed, not model-generated predictions."
+    )
     completeness = {
         "schema": "pass",
-        "canonical_ids": ("pass" if not missing_ids and not unexpected_ids else "fail"),
-        "finite_values": "pass" if finite_values else "fail",
-        "missing_count": len(missing_ids),
+        "declared_artifact_integrity": "pass",
+        "raw_prediction_id_coverage": (
+            "pass" if not missing_ids and not unexpected_ids else "fail"
+        ),
+        "analysis_eligible_coverage": "not_applicable",
+        "finite_metric_coverage": "pass" if n_finite == n_expected else "fail",
+        "raw_prediction_values_finite": "pass" if raw_finite else "fail",
+        "canonical_absent_count": len(missing_ids),
+        "canonical_absent_ids": missing_ids,
         "unexpected_count": len(unexpected_ids),
-        "missing_examples": missing_ids[:10],
-        "unexpected_examples": unexpected_ids[:10],
+        "unexpected_ids": unexpected_ids,
+        "present_but_evaluator_masked_count": len(
+            present_but_evaluator_masked_ids
+        ),
+        "present_but_evaluator_masked_ids": present_but_evaluator_masked_ids,
+        "evaluator_missing_count": len(evaluator_missing_ids),
+        "evaluator_missing_ids": evaluator_missing_ids,
+        "missing_reason_verifiable_from_artifact": False,
     }
     return _strict_result(
         comparison,
-        completeness_pass=not missing_ids and not unexpected_ids and finite_values,
+        completeness_status=(
+            "pass"
+            if not missing_ids
+            and not unexpected_ids
+            and raw_finite
+            and n_finite == n_expected
+            else "fail"
+        ),
         completeness_details=completeness,
         artifact=_artifact_info(path, yaml_block["pred_file"]),
         material_ids=len(predictions),
         coverage={
-            "expected_ids": len(expected_ids),
-            "actual_ids": len(actual_ids),
-            "missing_ids": len(missing_ids),
-            "unexpected_ids": len(unexpected_ids),
+            "n_expected": n_expected,
+            "n_present": n_present,
+            "n_finite": n_finite,
+            "present_fraction": n_present / n_expected,
+            "finite_fraction": n_finite / n_expected,
+            "canonical_absent_count": len(missing_ids),
+            "present_but_evaluator_masked_count": len(
+                present_but_evaluator_masked_ids
+            ),
+            "evaluator_missing_count": len(evaluator_missing_ids),
+            "unexpected_count": len(unexpected_ids),
+            "classification_policy": classification_policy,
+            "regression_policy": (
+                "MAE/RMSE/R2 exclude evaluator-missing rows and use n_finite rows."
+            ),
+            "evaluator_imputed_classification_contributions": {
+                "false_negative": imputed_true_stable,
+                "true_negative": imputed_true_unstable,
+                "interpretation": (
+                    "Contributions caused by the evaluator's missing-value policy; "
+                    "not model-generated unstable predictions."
+                ),
+            },
+            "complete_case_classification_sensitivity": {
+                "metric_validity": "sensitivity_only_not_leaderboard",
+                "n_complete_cases": n_finite,
+                "official_F1_with_evaluator_imputation": float(
+                    official_metrics["F1"]
+                ),
+                "complete_case_F1": float(complete_case_metrics["F1"]),
+                "F1_delta_complete_case_minus_official": float(
+                    complete_case_metrics["F1"] - official_metrics["F1"]
+                ),
+            },
         },
         actual_metrics=actual,
     )
@@ -299,12 +396,21 @@ def _geo_opt(model: Model, *, atol: float) -> dict[str, object]:
     complete = len(artifacts) == expected_blocks and finite_values
     return _strict_result(
         comparison,
-        completeness_pass=complete,
+        completeness_status="not_verifiable" if complete else "fail",
         completeness_details={
             "schema": "pass",
+            "declared_artifact_integrity": "pass" if complete else "fail",
+            "raw_prediction_id_coverage": "not_verifiable",
+            "analysis_eligible_coverage": "not_verifiable",
+            "finite_metric_coverage": "pass" if finite_values else "fail",
             "declared_analysis_artifacts": expected_blocks,
             "validated_analysis_artifacts": len(artifacts),
-            "finite_values": "pass" if finite_values else "fail",
+            "interpretation": (
+                "The public analysis CSV schema, declared checksum/size, and finite "
+                "metrics were validated. Raw relaxed-structure IDs and the analysis "
+                "eligibility rule are not available from this artifact, so canonical "
+                "coverage is not verifiable."
+            ),
         },
         artifacts=artifacts,
         actual_metrics=actual,
@@ -345,13 +451,15 @@ def _kappa(model: Model, *, atol: float) -> dict[str, object]:
     finite_values = all(value is None or math.isfinite(value) for value in raw.values())
     return _strict_result(
         comparison,
-        completeness_pass=exact_ids and finite_values,
+        completeness_status="pass" if exact_ids and finite_values else "fail",
         completeness_details={
             "schema": "pass",
-            "canonical_ids": "pass" if exact_ids else "fail",
+            "declared_artifact_integrity": "pass",
+            "raw_prediction_id_coverage": "pass" if exact_ids else "fail",
+            "analysis_eligible_coverage": "not_applicable",
+            "finite_metric_coverage": "pass" if finite_values else "fail",
             "expected_ids": len(reference),
             "actual_ids": len(predictions),
-            "finite_values": "pass" if finite_values else "fail",
         },
         artifact=_artifact_info(path, yaml_block["pred_file"]),
         material_ids=len(predictions),
@@ -406,13 +514,18 @@ def _md(model: Model, *, atol: float) -> dict[str, object]:
     complete = len(frame) == expected_n and frame.index.is_unique and finite_values
     return _strict_result(
         comparison,
-        completeness_pass=complete,
+        completeness_status="pass" if complete else "fail",
         completeness_details={
             "schema": "pass",
+            "declared_artifact_integrity": "pass",
+            "raw_prediction_id_coverage": (
+                "pass" if len(frame) == expected_n and frame.index.is_unique else "fail"
+            ),
+            "analysis_eligible_coverage": "not_applicable",
+            "finite_metric_coverage": "pass" if finite_values else "fail",
             "expected_systems": expected_n,
             "actual_systems": len(frame),
             "unique_systems": bool(frame.index.is_unique),
-            "finite_values": "pass" if finite_values else "fail",
             "protocol_defined_undefined_pressure_values": undefined_pressure_values,
         },
         artifact=_artifact_info(path, yaml_block["pred_file"]),
@@ -468,11 +581,14 @@ def _diatomics(model: Model, *, atol: float) -> dict[str, object]:
     complete = len(curves.homo_nuclear) > 0 and finite_values
     return _strict_result(
         comparison,
-        completeness_pass=complete,
+        completeness_status="pass" if complete else "fail",
         completeness_details={
             "schema": "pass",
+            "declared_artifact_integrity": "pass",
+            "raw_prediction_id_coverage": "not_verifiable",
+            "analysis_eligible_coverage": "pass",
+            "finite_metric_coverage": "pass" if finite_values else "fail",
             "homonuclear_curves": len(curves.homo_nuclear),
-            "finite_metrics": "pass" if finite_values else "fail",
         },
         artifact=_artifact_info(path, reference),
         curves=len(curves.homo_nuclear),
@@ -553,18 +669,13 @@ def compare_reference(
         if all(result["metric_parity"] == "pass" for result in task_results.values())
         else "fail"
     )
-    artifact_completeness = (
-        "pass"
-        if all(
-            result["artifact_completeness"] == "pass"
-            for result in task_results.values()
-        )
-        else "fail"
+    artifact_completeness = aggregate_completeness(
+        result["artifact_completeness"] for result in task_results.values()
     )
     strict_overall = (
-        "pass"
-        if metric_parity == "pass" and artifact_completeness == "pass"
-        else "fail"
+        "fail"
+        if metric_parity == "fail" or artifact_completeness == "fail"
+        else artifact_completeness
     )
     return {
         "schema_version": 1,

@@ -11,7 +11,10 @@ from typing import Final
 
 from matbench_discovery.enums import Model
 from matbench_discovery.phonons.pipeline import atomic_write_json
-from scripts.local_mace_benchmark.compare_reference import compare_reference
+from scripts.local_mace_benchmark.compare_reference import (
+    aggregate_completeness,
+    compare_reference,
+)
 from scripts.local_mace_benchmark.inventory import SELECTED_OAM_KEYS
 from scripts.local_mace_benchmark.provenance import utc_now
 
@@ -29,6 +32,19 @@ CSV_FIELDS: Final = (
     "metric_parity",
     "artifact_completeness",
     "strict_overall",
+    "declared_artifact_integrity",
+    "raw_prediction_id_coverage",
+    "analysis_eligible_coverage",
+    "finite_metric_coverage",
+    "n_expected",
+    "n_present",
+    "n_finite",
+    "present_fraction",
+    "finite_fraction",
+    "canonical_absent_count",
+    "present_but_evaluator_masked_count",
+    "evaluator_missing_count",
+    "metric_validity",
 )
 
 
@@ -70,6 +86,10 @@ def _metric_rows(report: dict[str, object]) -> list[dict[str, object]]:
         metrics = raw_result.get("actual_metrics")
         if not isinstance(metrics, Mapping):
             continue
+        details = raw_result.get("completeness_details")
+        coverage = raw_result.get("coverage")
+        details = details if isinstance(details, Mapping) else {}
+        coverage = coverage if isinstance(coverage, Mapping) else {}
         for metric_path, value in _flatten_metrics(metrics):
             rows.append(
                 {
@@ -83,6 +103,33 @@ def _metric_rows(report: dict[str, object]) -> list[dict[str, object]]:
                     "metric_parity": raw_result["metric_parity"],
                     "artifact_completeness": raw_result["artifact_completeness"],
                     "strict_overall": raw_result["strict_overall"],
+                    "declared_artifact_integrity": details.get(
+                        "declared_artifact_integrity"
+                    ),
+                    "raw_prediction_id_coverage": details.get(
+                        "raw_prediction_id_coverage"
+                    ),
+                    "analysis_eligible_coverage": details.get(
+                        "analysis_eligible_coverage"
+                    ),
+                    "finite_metric_coverage": details.get(
+                        "finite_metric_coverage"
+                    ),
+                    "n_expected": coverage.get("n_expected"),
+                    "n_present": coverage.get("n_present"),
+                    "n_finite": coverage.get("n_finite"),
+                    "present_fraction": coverage.get("present_fraction"),
+                    "finite_fraction": coverage.get("finite_fraction"),
+                    "canonical_absent_count": coverage.get(
+                        "canonical_absent_count"
+                    ),
+                    "present_but_evaluator_masked_count": coverage.get(
+                        "present_but_evaluator_masked_count"
+                    ),
+                    "evaluator_missing_count": coverage.get(
+                        "evaluator_missing_count"
+                    ),
+                    "metric_validity": "official_evaluator_saved_metric_parity",
                 }
             )
     return rows
@@ -108,8 +155,14 @@ def _render_markdown(validation: dict[str, object]) -> str:
         f"- Result source: `{RESULT_SOURCE}`",
         f"- Protocol source: `{PROTOCOL_SOURCE}`",
         (
-            "- Saved-metric parity and artifact completeness are independent gates; "
-            "strict overall passes only when both pass."
+            "- Saved-metric parity, declared-artifact integrity, raw-ID coverage, "
+            "analysis-eligible coverage, and finite-metric coverage are reported "
+            "separately."
+        ),
+        (
+            "- `not_verifiable` is not converted to pass or fail. In particular, a "
+            "geo-opt analysis CSV can pass checksum/schema/finite validation while "
+            "raw prediction and eligibility coverage remain unverifiable."
         ),
         "",
         "| model | task | metric parity | completeness | strict | notes |",
@@ -127,10 +180,15 @@ def _render_markdown(validation: dict[str, object]) -> str:
             details = result.get("completeness_details")
             note = ""
             if isinstance(details, Mapping):
-                missing = details.get("missing_count")
+                missing = details.get("canonical_absent_count")
                 unexpected = details.get("unexpected_count")
                 if missing or unexpected:
                     note = f"missing IDs={missing}; unexpected IDs={unexpected}"
+                if task == "geo_opt":
+                    note = (
+                        "declared analysis integrity validated; raw/eligible "
+                        "coverage not verifiable"
+                    )
             if error := result.get("error"):
                 note = str(error).replace("|", "\\|")
             lines.append(
@@ -138,6 +196,41 @@ def _render_markdown(validation: dict[str, object]) -> str:
                 f"{result['artifact_completeness']} | {result['strict_overall']} | "
                 f"{note} |"
             )
+            coverage = result.get("coverage")
+            if task == "discovery" and isinstance(coverage, Mapping):
+                sensitivity = coverage.get(
+                    "complete_case_classification_sensitivity"
+                )
+                lines.extend(
+                    (
+                        "",
+                        (
+                            f"`{model_key}` Discovery coverage: "
+                            f"n_present={coverage.get('n_present')}/"
+                            f"{coverage.get('n_expected')}, "
+                            f"n_finite={coverage.get('n_finite')}; "
+                            f"canonical absent="
+                            f"{coverage.get('canonical_absent_count')}, "
+                            f"present but evaluator-masked="
+                            f"{coverage.get('present_but_evaluator_masked_count')}."
+                        ),
+                        (
+                            "Absent/NaN values are mapped to the unstable class by "
+                            "the official evaluator for classification. These are "
+                            "evaluator-imputed outcomes, not model-generated "
+                            "unstable predictions."
+                        ),
+                    )
+                )
+                if isinstance(sensitivity, Mapping):
+                    lines.append(
+                        "Complete-case sensitivity only: "
+                        f"F1={sensitivity.get('complete_case_F1')} versus "
+                        "official evaluator-imputed "
+                        "F1="
+                        f"{sensitivity.get('official_F1_with_evaluator_imputation')}; "
+                        "this does not replace the official metric."
+                    )
     lines.extend(
         (
             "",
@@ -179,19 +272,15 @@ def build_artifact_comparison(
             if all(report["metric_parity"] == "pass" for report in reports.values())
             else "fail"
         ),
-        "artifact_completeness": (
-            "pass"
-            if all(
-                report["artifact_completeness"] == "pass" for report in reports.values()
-            )
-            else "fail"
+        "artifact_completeness": aggregate_completeness(
+            report["artifact_completeness"] for report in reports.values()
         ),
     }
     validation["strict_overall"] = (
-        "pass"
-        if validation["metric_parity"] == "pass"
-        and validation["artifact_completeness"] == "pass"
-        else "fail"
+        "fail"
+        if validation["metric_parity"] == "fail"
+        or validation["artifact_completeness"] == "fail"
+        else validation["artifact_completeness"]
     )
     _write_csv(out / "artifact_metrics_current_eval.csv", metric_rows)
     atomic_write_json(str(out / "artifact_validation.json"), validation)

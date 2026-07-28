@@ -8,13 +8,95 @@ import stat
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from scripts.local_mace_benchmark.provenance import sha256_file
+from matbench_discovery.phonons.pipeline import atomic_write_json
+from scripts.local_mace_benchmark.provenance import sha256_file, utc_now
 
 if TYPE_CHECKING:
     from scripts.local_mace_benchmark.config import BenchmarkConfig
 
 MD_SYSTEM_COUNT: Final = 17
 DIATOMIC_MAX_Z: Final = 92
+
+
+def slurm_dag(config: BenchmarkConfig) -> dict[str, object]:
+    """Describe dependencies without submitting or inventing scheduler resources."""
+    nodes: list[dict[str, object]] = []
+    edges: list[dict[str, str]] = []
+    pairs = {
+        "discovery": ("discovery-array.sh", "discovery-merge.sh"),
+        "kappa": ("kappa-array.sh", "kappa-merge.sh"),
+        "md": ("md-array.sh", "md-aggregate.sh"),
+        "diatomics": ("diatomics-array.sh", "diatomics-merge.sh"),
+    }
+    for task in config.enabled_tasks:
+        array, merge = pairs[task]
+        nodes.extend(
+            (
+                {"id": f"{task}_array", "script": array, "kind": "array"},
+                {"id": f"{task}_strict_merge", "script": merge, "kind": "merge"},
+            )
+        )
+        edges.append(
+            {
+                "from": f"{task}_array",
+                "to": f"{task}_strict_merge",
+                "dependency": "afterok",
+            }
+        )
+    return {
+        "schema_version": 1,
+        "generated_at": utc_now(),
+        "status": "blocked_scheduler_policy_and_pilots_unknown",
+        "submission_authorized": False,
+        "nodes": nodes,
+        "edges": edges,
+        "strict_merge_policy": (
+            "Every merge/aggregate node must run only after all array elements "
+            "succeed; failed or missing shards must stop the DAG."
+        ),
+        "required_scheduler_inputs": [
+            "scheduler documentation and commands",
+            "account",
+            "partition",
+            "QOS",
+            "wall-time limit",
+            "memory limit",
+            "GPU type/count policy",
+            "array-size/concurrency limits",
+            "storage and quota limits",
+            "representative pilot measurements",
+        ],
+        "run_identity_policy": (
+            "After source, runtime, resource, or scheduler settings change, create a "
+            "new run ID. Do not resume an older full-plan directory."
+        ),
+    }
+
+
+def full_gate_template(config: BenchmarkConfig) -> dict[str, object]:
+    """Return a fail-closed full-execution authorization template."""
+    return {
+        "schema_version": 2,
+        "logical_model_key": config.logical_model_key,
+        "all_dry_runs_passed": False,
+        "bounded_subsets_passed": False,
+        "representative_pilots_passed": False,
+        "checkpoint_provenance_verified": False,
+        "task_energy_gates_passed": all(
+            not config.failed_energy_gates(task) for task in config.enabled_tasks
+        ),
+        "resource_estimate_reviewed": False,
+        "storage_checked": False,
+        "scheduler_documentation_reviewed": False,
+        "scheduler_limits_known": False,
+        "array_dependency_and_retry_policy_reviewed": False,
+        "authorize_full_execution": False,
+        "status": "blocked",
+        "note": (
+            "Do not set authorize_full_execution until account/partition/QOS/time/"
+            "memory/GPU/array/quota policy and representative pilots are reviewed."
+        ),
+    }
 
 
 def _runner_command(
@@ -318,6 +400,10 @@ def write_slurm_scripts(
         run_dir=resolved_run,
         repo_root=repo_root,
         commit=commit,
+    )
+    atomic_write_json(str(script_dir / "slurm-dag.json"), slurm_dag(config))
+    atomic_write_json(
+        str(script_dir / "full-gate-template.json"), full_gate_template(config)
     )
     paths = []
     for name, contents in scripts.items():

@@ -18,6 +18,7 @@ from scripts.local_mace_benchmark.config import (
     ConfigError,
     load_benchmark_config,
     render_effective_config,
+    require_task_energy_gates,
 )
 from scripts.local_mace_benchmark.evaluate import evaluate_run
 from scripts.local_mace_benchmark.provenance import (
@@ -134,13 +135,18 @@ def _validate_full_gate(path_value: str | None) -> dict[str, object]:
     required_true = (
         "all_dry_runs_passed",
         "bounded_subsets_passed",
+        "representative_pilots_passed",
+        "checkpoint_provenance_verified",
+        "task_energy_gates_passed",
         "resource_estimate_reviewed",
         "storage_checked",
+        "scheduler_documentation_reviewed",
         "scheduler_limits_known",
+        "array_dependency_and_retry_policy_reviewed",
         "authorize_full_execution",
     )
     failed = [key for key in required_true if gate.get(key) is not True]
-    if gate.get("schema_version") != 1 or failed:
+    if gate.get("schema_version") != 2 or failed:
         raise ConfigError(f"Full gate is not satisfied; false/missing fields: {failed}")
     return gate
 
@@ -366,6 +372,13 @@ def _print_validation(
         "runtime_profile_hash": runtime_profile["runtime_profile_hash"],
         "runtime_python": str(config.runtime_python),
         "historical_dependencies_injected": False,
+        "energy_gates": config.energy_gates,
+        "task_energy_gate_status": {
+            task: (
+                "pass" if not config.failed_energy_gates(task) else "blocked"
+            )
+            for task in config.enabled_tasks
+        },
     }
     print(json.dumps(output, indent=2, sort_keys=True, allow_nan=False))
 
@@ -420,6 +433,7 @@ def main(raw_args: list[str] | None = None) -> int:  # noqa: PLR0911
             runtime_python_override=args.runtime_python,
         )
         _validate_md_subset_systems(config, repository_root)
+        require_task_energy_gates(config)
         repository = git_snapshot(repository_root)
         checkpoint_sha256 = sha256_file(config.checkpoint_path)
         runtime_profile = build_runtime_profile(

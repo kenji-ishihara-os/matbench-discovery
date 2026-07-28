@@ -8,7 +8,7 @@ from scripts.local_mace_benchmark.compare_reference import _strict_result
 def test_metric_parity_and_artifact_completeness_are_independent() -> None:
     result = _strict_result(
         {"status": "pass", "checked": 3, "mismatches": []},
-        completeness_pass=False,
+        completeness_status="fail",
         completeness_details={"missing_count": 38},
     )
     assert result["metric_parity"] == "pass"
@@ -21,9 +21,20 @@ def test_metric_parity_and_artifact_completeness_are_independent() -> None:
             "checked": 3,
             "mismatches": [{"reason": "value_mismatch"}],
         },
-        completeness_pass=True,
+        completeness_status="pass",
         completeness_details={},
     )
     assert mismatch["metric_parity"] == "fail"
     assert mismatch["artifact_completeness"] == "pass"
     assert mismatch["strict_overall"] == "fail"
+
+
+def test_not_verifiable_completeness_is_not_collapsed_to_failure() -> None:
+    result = _strict_result(
+        {"status": "pass", "checked": 3, "mismatches": []},
+        completeness_status="not_verifiable",
+        completeness_details={"raw_prediction_id_coverage": "not_verifiable"},
+    )
+    assert result["metric_parity"] == "pass"
+    assert result["artifact_completeness"] == "not_verifiable"
+    assert result["strict_overall"] == "not_verifiable"

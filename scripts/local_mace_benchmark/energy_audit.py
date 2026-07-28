@@ -16,6 +16,57 @@ from scripts.local_mace_benchmark.provenance import sha256_file, utc_now
 from scripts.local_mace_benchmark.runtime import canonical_hash
 
 REFERENCE_MODELS: Final = ("mace-mp-0", "mace-mpa-0")
+CUSTOM_PROVENANCE_REQUIREMENTS: Final = {
+    "checkpoint_sha256": "exact checkpoint bytes",
+    "model_config_sha256": "resolved architecture/model configuration",
+    "training_config_sha256": "resolved training configuration",
+    "training_data_manifest_sha256": "immutable per-dataset file manifest",
+    "training_code_sha256_or_commit": "exact training code state",
+    "mace_version": "MACE package/version or source commit",
+    "model_class_and_dtype": "model class, parameter dtype and inference dtype",
+    "element_coverage": "atomic numbers/elements supported by the checkpoint",
+    "zbl_policy": "ZBL enabled/disabled and parameters",
+    "heads": "available heads and selected inference head",
+    "e0_scale_shift": "per-head E0s, scale and shift",
+    "energy_output_meaning": "absolute/relative and total/per-atom semantics",
+    "units_and_stress_convention": "energy/force/stress units, sign and Voigt order",
+    "per_dataset_dft_metadata": (
+        "functional, pseudopotential, corrections and reference conventions"
+    ),
+    "mixed_dataset_alignment_equation": "explicit equation used to align datasets",
+    "mixed_dataset_alignment_references": "source/reference for every fitted alignment",
+    "mp2020_compatibility_metadata": "compatibility/correction assumptions",
+    "independent_validation": (
+        "held-out non-WBM evidence for energy/force/stress conventions"
+    ),
+}
+CUSTOM_TASK_GATES: Final = {
+    "PASS_FORCE_STRESS": {
+        "required_for": ["kappa", "md.force_and_stress_metrics"],
+        "status": "blocked_missing_evidence",
+    },
+    "PASS_RELATIVE_ENERGY": {
+        "required_for": ["diatomics.shape_and_relative_energy_metrics"],
+        "status": "blocked_missing_evidence",
+    },
+    "PASS_ABSOLUTE_TOTAL_ENERGY": {
+        "required_for": [
+            "md.absolute_energy_metrics",
+            "diatomics.pbe_absolute_energy_metrics",
+        ],
+        "status": "blocked_missing_evidence",
+    },
+    "PASS_MP_FORMATION_ENERGY": {
+        "required_for": ["discovery"],
+        "depends_on": [
+            "PASS_ABSOLUTE_TOTAL_ENERGY",
+            "MP2020 compatibility",
+            "MBD elemental references",
+            "independent validation",
+        ],
+        "status": "blocked_missing_evidence",
+    },
+}
 
 
 def _read_json(path: Path) -> dict[str, object]:
@@ -141,6 +192,23 @@ def build_energy_audit(
     elemental_refs = {
         key: float(value) for key, value in sorted(mp_elemental_ref_energies.items())
     }
+    custom_contract: dict[str, object] = {
+        "schema_version": 1,
+        "status": "blocked_missing_checkpoint_and_training_provenance",
+        "required_provenance": CUSTOM_PROVENANCE_REQUIREMENTS,
+        "task_specific_gates": CUSTOM_TASK_GATES,
+        "gate_policy": (
+            "A task or metric family is publishable only when every named gate is "
+            "backed by independent evidence. Discovery requires "
+            "PASS_MP_FORMATION_ENERGY."
+        ),
+        "prohibited": [
+            "fit an offset on WBM labels",
+            "manually edit prediction artifacts",
+            "add or subtract checkpoint E0s outside MACE",
+            "mark a gate pass from a load-only smoke test",
+        ],
+    }
     report: dict[str, object] = {
         "schema_version": 1,
         "generated_at": utc_now(),
@@ -178,25 +246,7 @@ def build_energy_audit(
             "energies_eV_per_atom": elemental_refs,
         },
         "models": model_results,
-        "custom_mace": {
-            "status": "blocked_missing_checkpoint_and_training_provenance",
-            "required": [
-                "checkpoint CPU/GPU contract",
-                "stored MACE atomic energies/E0s",
-                "training energy convention",
-                "multi-dataset energy alignment method",
-                "explicit head when the checkpoint has multiple heads",
-                (
-                    "confirmation that output is absolute total energy compatible "
-                    "with the MP2020 + MBD elemental-reference writer chain"
-                ),
-            ],
-            "prohibited": [
-                "fit an offset on WBM labels",
-                "manually edit prediction artifacts",
-                "add or subtract checkpoint E0s outside MACE",
-            ],
-        },
+        "custom_mace": custom_contract,
     }
     report["reference_models_status"] = (
         "pass"
@@ -204,6 +254,7 @@ def build_energy_audit(
         else "fail"
     )
     atomic_write_json(str(out / "energy-reference-audit.json"), report)
+    atomic_write_json(str(out / "custom-mace-energy-gates.json"), custom_contract)
     markdown = _render_markdown(report)
     markdown_path = out / "energy-reference-audit.md"
     temporary = markdown_path.with_suffix(".md.tmp")
@@ -251,6 +302,25 @@ def _render_markdown(report: dict[str, object]) -> str:
                 "`CUSTOM_MODEL_DIR`または`CUSTOM_CHECKPOINT`で実体を指定した後も、"
                 "学習時energy conventionとmulti-head/multi-dataset alignmentを"
                 "確認するまでDiscovery full runへ進みません。"
+            ),
+            "",
+            "| gate | required for | current status |",
+            "|---|---|---|",
+        )
+    )
+    for gate, raw in CUSTOM_TASK_GATES.items():
+        required_for = raw["required_for"]
+        lines.append(
+            f"| `{gate}` | {', '.join(required_for)} | `{raw['status']}` |"
+        )
+    lines.extend(
+        (
+            "",
+            (
+                "Discoveryには `PASS_MP_FORMATION_ENERGY` が必須です。MDと"
+                "diatomicsはmetric familyごとにforce/stress、relative energy、"
+                "absolute total energyのgateを分けます。load-only smoke testや"
+                "WBMラベルへのoffset fitだけではgateを通しません。"
             ),
             "",
         )

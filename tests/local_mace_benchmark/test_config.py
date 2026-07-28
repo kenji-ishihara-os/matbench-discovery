@@ -13,6 +13,7 @@ from scripts.local_mace_benchmark.config import (
     ConfigError,
     load_benchmark_config,
     render_effective_config,
+    require_task_energy_gates,
 )
 from scripts.local_mace_benchmark.provenance import sha256_file
 
@@ -33,6 +34,7 @@ def test_load_config_resolves_paths_and_tasks(model_dir: Path) -> None:
     rendered = render_effective_config(config)
     parsed = tomllib.loads(rendered)
     assert parsed["profile_model_key"] == "mace_mp_0"
+    assert parsed["energy_gates"]["pass_mp_formation_energy"] is True
     assert parsed["tasks"]["discovery"]["n_shards"] == 2
 
 
@@ -132,3 +134,16 @@ def test_only_explicit_task_tables_are_enabled(model_dir: Path) -> None:
     text = text[: text.index("[tasks.kappa]")]
     config_path.write_text(text, encoding="utf-8")
     assert load_benchmark_config(model_dir).enabled_tasks == ("discovery",)
+
+
+def test_task_specific_energy_gate_blocks_unvalidated_discovery(
+    model_dir: Path,
+) -> None:
+    config_path = model_dir / "benchmark.toml"
+    text = config_path.read_text(encoding="utf-8").replace(
+        "pass_mp_formation_energy = true",
+        "pass_mp_formation_energy = false",
+    )
+    config_path.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError, match=r"discovery=.*pass_mp_formation_energy"):
+        require_task_energy_gates(load_benchmark_config(model_dir))

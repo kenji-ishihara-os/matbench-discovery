@@ -128,6 +128,8 @@ def test_slurm_only_creates_reproducible_run_directory(
     assert (run_dir / "effective-config.toml").is_file()
     assert (run_dir / "effective-config.json").is_file()
     assert (run_dir / "slurm/discovery-array.sh").is_file()
+    dag = json.loads((run_dir / "slurm/slurm-dag.json").read_text())
+    assert dag["submission_authorized"] is False
 
 
 def test_existing_run_requires_explicit_resume(model_dir: Path, tmp_path: Path) -> None:
